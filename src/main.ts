@@ -1977,7 +1977,7 @@ export class App {
         return this.withUiResourceMetadata(livingDetailPage({device:washer,panel,category:appliance,back,
           artwork:()=>this.deviceArtwork(washer,'',3,true),control:node=>this.control(node,washer)}));
       if(appliance==='scale'&&panel)
-        return this.withUiResourceMetadata(scalePage({device:washer,panel,back}));
+        return this.withUiResourceMetadata(scalePage({device:washer,panel,back,history:()=>api.scaleHistory()}));
       if(appliance==='curtain'&&panel){
         const content=this.renderCurtainPage(washer);
         if(!content.querySelector('.native-card'))return this.withUiResourceMetadata(deviceUnavailablePage(washer,back));

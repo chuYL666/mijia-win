@@ -34,6 +34,7 @@ pub mod fridge;
 pub mod fryer;
 pub mod fryer_control;
 pub mod history;
+pub mod health;
 pub mod home_cards;
 pub mod home_scenes;
 pub mod idle_policy;
@@ -474,6 +475,13 @@ mod desktop {
     #[tauri::command]
     async fn monitor_window_home(state: tauri::State<'_, AppState>) -> Result<Option<String>> {
         state.monitor_window_home().await
+    }
+    #[tauri::command]
+    async fn scale_history(
+        state: tauri::State<'_, AppState>,
+        days: Option<u32>,
+    ) -> Result<Vec<crate::health::BodyRecord>> {
+        Box::pin(state.scale_history(days.unwrap_or(120))).await
     }
     #[tauri::command]
     async fn monitor_catalog(state:tauri::State<'_,AppState>,force:bool)->Result<crate::monitor_catalog::View>{Box::pin(state.monitor_catalog_view(force)).await}
@@ -1434,6 +1442,7 @@ mod desktop {
                 open_monitor_window,
                 close_monitor_window,
                 monitor_window_home,
+                scale_history,
                 monitor_detail_open,
                 monitor_detail_command,
                 monitor_detail_microphone,

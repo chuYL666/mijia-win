@@ -62,7 +62,7 @@ function restoreCameraQualityFocus(menu:HTMLElement,options:ReturnType<typeof ca
 }
 export function monitorGridView():HTMLDivElement {return element('div','monitor-grid');}
 
-export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:MonitorPreset,count:number):void {
+export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:MonitorPreset,usedCells:number):void {
  const {columns,rows}=monitorPresetGrid(preset);
  const bounds=wall.getBoundingClientRect(),horizontalGap=columns-1,verticalGap=rows-1;
  const tileWidth=Math.max(0,Math.min((bounds.width-horizontalGap)/columns,(bounds.height-verticalGap)/rows*16/9));
@@ -72,7 +72,7 @@ export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:Monitor
  grid.style.gridTemplateColumns=`repeat(${columns},${tileWidth}px)`;
  grid.style.gridTemplateRows=`repeat(${rows},${tileHeight}px)`;
  wall.dataset.columns=String(columns);wall.dataset.rows=String(rows);
- const required=Math.max(0,columns*rows-count),blanks=grid.querySelectorAll('.monitor-blank');
+ const required=Math.max(0,columns*rows-usedCells),blanks=grid.querySelectorAll('.monitor-blank');
  for(const blank of [...blanks].slice(required))blank.remove();
  for(let i=blanks.length;i<required;i++){
   const blank=element('div','monitor-blank');
@@ -113,10 +113,10 @@ export function monitorPager(move:(delta:number)=>void) {
 }
 
 export function layoutCameraLenses(deck:HTMLElement,primary:HTMLElement,secondary:HTMLElement|undefined,options:{
- dual:boolean; pip:boolean; selected:number; secondaryId?:number; insetRatio?:string;
+ dual:boolean; pip:boolean; split?:boolean; selected:number; secondaryId?:number; insetRatio?:string;
 }):void {
- const {dual,pip,selected,secondaryId,insetRatio}=options;
- deck.dataset.dual=String(dual);deck.dataset.layout=pip?'pip':'stack';deck.dataset.primaryLens=String(selected);
+ const {dual,pip,split,selected,secondaryId,insetRatio}=options;
+ deck.dataset.dual=String(dual);deck.dataset.layout=split?'row':pip?'pip':'stack';deck.dataset.primaryLens=String(selected);
  primary.dataset.primary=String(!dual||selected===0);
  if(secondary){secondary.hidden=!dual;secondary.dataset.primary=String(selected===secondaryId);}
  if(insetRatio)deck.style.setProperty('--inset-ratio',insetRatio);

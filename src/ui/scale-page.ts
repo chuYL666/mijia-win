@@ -1,4 +1,4 @@
-import type {Device,DevicePanel,Property} from '../types';
+import type {Device,DevicePanel,Property,ScaleRecord} from '../types';
 import {detailServices} from '../appliance-details';
 import {numericValue} from '../panel-layout';
 import {element,button} from './dom';
@@ -122,31 +122,94 @@ export function scaleReadings(panel:DevicePanel|undefined):ScaleReading[]{
  return (weight?[weight,...ordered.filter(reading=>reading!==weight)]:ordered).slice(0,6);
 }
 
+/** Weighings come from the account's health records, which is the only place a
+ * Bluetooth scale's numbers exist for a desktop client. */
+export function recordReadings(records:ScaleRecord[]):{readings:ScaleReading[];latest?:ScaleRecord;delta?:number}{
+ const latest=records[0];
+ if(!latest||!Number.isFinite(latest.weight)||latest.weight<=0)return {readings:[]};
+ const list:ScaleReading[]=[{label:'体重',text:latest.weight.toFixed(1),unit:'kg'}];
+ const add=(label:string,value:number|null|undefined,unit:string)=>{
+   if(typeof value!=='number'||!Number.isFinite(value)||value<=0)return;
+   if(list.some(reading=>reading.label===label))return;
+   list.push({label,text:Number.isInteger(value)?String(value):value.toFixed(1),unit});
+ };
+ add('BMI',latest.bmi,'');
+ add('体脂率',latest.bodyFat,'%');
+ add('肌肉量',latest.muscle,'kg');
+ add('水分',latest.water,'%');
+ add('内脏脂肪',latest.visceralFat,'');
+ add('身体得分',latest.score,'');
+ const previous=records[1];
+ const delta=previous&&Number.isFinite(previous.weight)?Math.round((latest.weight-previous.weight)*10)/10:undefined;
+ return {readings:list.slice(0,6),latest,delta};
+}
+
+function measuredAt(time:number):string{
+ if(!Number.isFinite(time)||time<=0)return '';
+ const date=new Date(time*1000);
+ const pad=(value:number)=>String(value).padStart(2,'0');
+ return `${date.getMonth()+1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+// Re-renders rebuild the page, so one fetch per minute serves all of them.
+const historyCache=new Map<string,{at:number;promise:Promise<ScaleRecord[]>}>();
+function cachedHistory(did:string,load:()=>Promise<ScaleRecord[]>):Promise<ScaleRecord[]>{
+ const hit=historyCache.get(did);
+ if(hit&&Date.now()-hit.at<60_000)return hit.promise;
+ const promise=load().catch(error=>{historyCache.delete(did);throw error;});
+ historyCache.set(did,{at:Date.now(),promise});
+ return promise;
+}
+
 /** Body composition is published per model, so the page shows the readings the
  * device actually declares instead of assuming one fixed set of metrics. */
-export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void}):HTMLElement{
+export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;history?:()=>Promise<ScaleRecord[]>}):HTMLElement{
  const readings=scaleReadings(p.panel);
- const main=readings[0];
  const stage=element('div','device-stage'),page=element('section','device-page page-scale');
  stage.append(page);page.dataset.presentationTemplate='scale';page.dataset.scaleView='home';
  const back=button('','page-icon-button',p.back,'back');back.setAttribute('aria-label','返回家庭');
  page.append(element('header','device-page-header',back,element('div','device-page-title',element('h2','',p.device.name))));
  const body=element('div','device-page-scroll scale-content');
  const hero=element('section','scale-hero');
- const value=p.device.online?main:undefined;
+ const label=element('p','scale-label','体重');
  const digits=element('p','scale-value');
- if(value){digits.append(value.text,element('span','scale-unit',value.unit));}
- else{digits.classList.add('reading-unavailable');digits.append(missingReadingText);}
- hero.append(element('p','scale-label',main?.label??'体重'),digits);
- body.append(hero);
- const rest=p.device.online?readings.slice(1):[];
- if(rest.length){
-  const grid=element('div','scale-metrics');
-  for(const reading of rest)grid.append(element('div','scale-metric',
+ const caption=element('p','scale-caption');
+ caption.hidden=true;
+ const grid=element('div','scale-metrics');
+ hero.append(label,digits,caption);
+ body.append(hero,grid);
+ page.append(body);
+ const paint=(items:ScaleReading[],hint?:string)=>{
+  const main=items[0];
+  digits.replaceChildren();
+  label.textContent=main?.label??'体重';
+  if(main){
+   digits.classList.remove('reading-unavailable');
+   digits.append(main.text,element('span','scale-unit',main.unit));
+  }else{
+   digits.classList.add('reading-unavailable');
+   digits.append(missingReadingText);
+  }
+  caption.textContent=hint??'';
+  caption.hidden=!hint;
+  grid.replaceChildren();
+  for(const reading of items.slice(1))grid.append(element('div','scale-metric',
     element('p','scale-metric-value',reading.text,reading.unit?element('span','scale-metric-unit',reading.unit):''),
     element('p','scale-metric-label',reading.label)));
-  body.append(grid);
+  grid.hidden=items.length<2;
+ };
+ const local=p.device.online?readings:[];
+ paint(local);
+ if(p.history){
+  void cachedHistory(p.device.did,p.history).then(records=>{
+   if(!page.isConnected)return;
+   const fromRecords=recordReadings(records);
+   if(!fromRecords.readings.length)return;
+   const when=measuredAt(fromRecords.latest?.time??0);
+   const delta=fromRecords.delta;
+   const change=delta===undefined||delta===0?'':` · 较上次 ${delta>0?'+':''}${delta.toFixed(1)} kg`;
+   paint(fromRecords.readings,`${when}${change}`);
+  }).catch(()=>{/* The device reading, if any, stays on screen. */});
  }
- page.append(body);
  return stage;
 }

@@ -53,7 +53,7 @@ export class CameraPlayer{
  readonly video=document.createElement('video');private state=element('p','camera-state');private name=element('h2');
  private receiveRate=element('span','camera-receive-rate','0 KB/S');private nameBlock=element('div','camera-device-name',this.name,this.receiveRate);
  private viewport=element('div','camera-video-viewport');private overlay=element('div','camera-video-overlay');private dots=element('span','camera-connect-dots',element('i'),element('i'),element('i'));
- private lensDeck=element('div','camera-lens-deck');private secondary?:CameraLensPlayer;private selectedLens=0;private lensChoiceVersion=0;private lensPreferenceKey='';private monitorPresentation=false;
+ private lensDeck=element('div','camera-lens-deck');private secondary?:CameraLensPlayer;private selectedLens=0;private lensChoiceVersion=0;private lensPreferenceKey='';private monitorPresentation=false;private monitorSplit=false;
  private swap=button('','camera-lens-swap',()=>this.swapLens());
  private secondaryTools?:CameraLiveToolbar;
  private primaryLiveQuality?:string;
@@ -173,19 +173,25 @@ export class CameraPlayer{
  private leaveLensFullscreen():void{const current=document.fullscreenElement;if(current&&(current===this.viewport||current===this.secondary?.viewport))void document.exitFullscreen().catch(()=>{});}
  screenshotPixels():string{return captureCameraLayout(this.lensDeck,this.secondary?[this.video,this.secondary.video]:[this.video]);}
  setMonitorPresentation(enabled:boolean):void{this.monitorPresentation=enabled;this.renderLenses();}
+ /** Wall tiles may give each lens its own grid cell; then both lenses are shown side by side at equal size. */
+ setSplitLenses(enabled:boolean):void{if(this.monitorSplit===enabled)return;this.monitorSplit=enabled;this.renderLenses();}
+ get splitLenses():boolean{return this.monitorSplit;}
+ /** True once the live stream actually carries a second lens picture. */
+ get dualLenses():boolean{return this.dualLive();}
  holdRecordingChange():()=>void{const epoch=this.epoch;this.recordingPending++;this.updateButtons();let released=false;return()=>{if(released)return;released=true;if(epoch===this.epoch){this.recordingPending=Math.max(0,this.recordingPending-1);this.updateButtons();}};}
  private renderLenses():void{
   const dual=this.dualLive();this.arrangeControls(dual);
   const inset=this.selectedLens===0?this.secondary?.video:this.video;
   const size=inset&&mediaView(inset);
-  layoutCameraLenses(this.lensDeck,this.viewport,this.secondary?.viewport,{dual,pip:this.monitorPresentation,selected:this.selectedLens,secondaryId:this.secondary?.lensId,
+  const split=dual&&this.monitorPresentation&&this.monitorSplit;
+  layoutCameraLenses(this.lensDeck,this.viewport,this.secondary?.viewport,{dual,pip:this.monitorPresentation&&!split,split,selected:this.selectedLens,secondaryId:this.secondary?.lensId,
    insetRatio:size&&size.videoWidth>0&&size.videoHeight>0?`${size.videoWidth}/${size.videoHeight}`:undefined});
-  this.swap.hidden=!dual||!this.monitorPresentation;this.swap.disabled=this.recording||this.operation||this.recordingPending>0;
+  this.swap.hidden=!dual||!this.monitorPresentation||split;this.swap.disabled=this.recording||this.operation||this.recordingPending>0;
   const owner=this.recordingLens??this.selectedLens,target=!this.clip&&!this.cloudEvent&&this.secondary&&owner===this.secondary.lensId?this.secondary.viewport:this.viewport;
   if(this.recordingBadge.parentElement!==target)target.append(this.recordingBadge);
   this.recordingBadge.hidden=!this.recording;
   const full=document.fullscreenElement;
-  const optionalInset=dual&&this.monitorPresentation;
+  const optionalInset=dual&&this.monitorPresentation&&!split;
   const recordingLens=this.recording||this.recordingPending||this.operation&&this.recordingLens!==undefined?owner:undefined;
   const canWait=(lensId:number,viewport:HTMLElement)=>optionalInset&&this.selectedLens!==lensId&&recordingLens!==lensId&&full!==viewport;
   setMediaInset(this.video,canWait(0,this.viewport));

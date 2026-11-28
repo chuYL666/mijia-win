@@ -625,6 +625,8 @@ impl Authorization {
     }
     pub async fn refresh_mijia(&self,c:&Credentials,epoch:u64)->Result<Credentials>{self.bind(c,epoch).await?;self.sso.mijia(c,epoch,true).await}
     pub async fn saved_mijia(&self,c:&Credentials,epoch:u64)->Result<Credentials>{self.bind(c,epoch).await?;self.sso.mijia(c,epoch,false).await}
+    pub async fn saved_health(&self,c:&Credentials,epoch:u64)->Result<crate::auth::HealthCredentials>{self.bind(c,epoch).await?;self.sso.health(c,epoch,false).await}
+    pub async fn refresh_health(&self,c:&Credentials,epoch:u64)->Result<crate::auth::HealthCredentials>{self.bind(c,epoch).await?;self.sso.health(c,epoch,true).await}
     pub async fn revoke(&self) -> Result<()> {
         let mut inner = self.inner.lock().await;
         inner.cancel.cancel();

@@ -298,6 +298,32 @@ pub struct OAuthCredentials {
 impl Drop for OAuthCredentials {
     fn drop(&mut self) { self.service_token.zeroize(); }
 }
+/// A read-only session for the account's own health records. Body scales are
+/// Bluetooth devices, so their measurements live in the health service rather
+/// than in any MIoT property.
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HealthCredentials {
+    pub user_id: String,
+    pub security: String,
+    pub service_token: String,
+    pub c_user_id: String,
+}
+impl Drop for HealthCredentials {
+    fn drop(&mut self) {
+        self.security.zeroize();
+        self.service_token.zeroize();
+        self.c_user_id.zeroize();
+    }
+}
+impl HealthCredentials {
+    pub(crate) fn valid(&self) -> bool {
+        !self.user_id.is_empty()
+            && self.user_id.bytes().all(|b| b.is_ascii_digit())
+            && cookie_value(&self.service_token)
+            && cookie_value(&self.c_user_id)
+            && matches!(B64.decode(&self.security), Ok(v) if !v.is_empty())
+    }
+}
 pub enum OAuthPollResult { Pending, Expired, Success(OAuthCredentials) }
 fn match_oauth_user(expected:&str,received:&str)->Result<()> {if expected.is_empty()||expected!=received{Err(AppError::new("assistantAccountMismatch","请使用与当前米家登录相同的小米账号扫码。",false))}else{Ok(())}}
 
@@ -478,9 +504,14 @@ impl LoginAttempt {
         let credentials=Credentials{user_id,security:security.to_string(),service_token,c_user_id,region:c.region.clone(),device_id:c.device_id.clone(),service_id:"mijia".into()};
         credentials.validate()?;Ok(credentials)
     }
+    pub async fn health_from_login(c:&Credentials,pass:Zeroizing<String>)->Result<HealthCredentials>{
+        let (user_id,security,service_token,c_user_id)=Self::sid_from_login(c,pass,"miothealth").await?;
+        let credentials=HealthCredentials{user_id,security:security.to_string(),service_token,c_user_id};
+        if !credentials.valid(){return Err(AppError::auth())}Ok(credentials)
+    }
     async fn sid_from_login(c:&Credentials,pass:Zeroizing<String>,sid:&str)->Result<(String,Zeroizing<String>,String,String)>{
         if c.region!="cn"||c.service_id!="mijia"||!cookie_value(&pass)||pass.is_empty(){return Err(AppError::auth());}
-        if !["mijia","oauth2.0"].contains(&sid){return Err(AppError::auth());}
+        if !["mijia","oauth2.0","miothealth"].contains(&sid){return Err(AppError::auth());}
         let jar=Arc::new(Jar::default());let base=Url::parse("https://account.xiaomi.com/").unwrap();
         for cookie in [Zeroizing::new(format!("userId={}; Path=/; Secure",c.user_id)),Zeroizing::new(format!("passToken={}; Path=/; Secure",pass.as_str())),Zeroizing::new(format!("deviceId={}; Path=/; Secure",c.device_id))]{jar.add_cookie_str(&cookie,&base);}
         let client=Client::builder().user_agent(crate::cloud_assistant::protocol::USER_AGENT).cookie_provider(jar.clone()).timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none()).build().map_err(AppError::network)?;
@@ -505,7 +536,7 @@ impl LoginAttempt {
                 .to_owned(),
         );
         let user_id = id(&data["userId"]);
-        if matches!(self.service_id.as_str(),"mijia"|"oauth2.0") {
+        if matches!(self.service_id.as_str(),"mijia"|"oauth2.0"|"miothealth") {
             let nonce = data["nonce"]
                 .as_i64()
                 .or_else(|| data["nonce"].as_str().and_then(|s| s.parse().ok()))

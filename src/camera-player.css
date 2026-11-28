@@ -9,6 +9,10 @@
 .camera-lens-deck{position:relative;background:#000;min-width:0;isolation:isolate}.camera-secondary-viewport{position:relative;min-width:0;background:#000}.camera-secondary-viewport[hidden],.camera-lens-swap[hidden],.camera-tool-actions>button[hidden]{display:none}
 .camera-lens-deck[data-dual=true][data-layout=stack]{display:flex;flex-direction:column;gap:1px}.camera-lens-deck[data-layout=stack]>.camera-video-viewport,.camera-lens-deck[data-layout=stack]>.camera-secondary-viewport{position:relative;width:100%;height:auto;flex:none;inset:auto}
 .camera-lens-deck[data-layout=stack]>[data-primary=true]{order:0}.camera-lens-deck[data-layout=stack]>[data-primary=false]{order:1}
+.camera-lens-deck[data-dual=true][data-layout=row]{display:flex;flex-direction:row;gap:1px;background:#000}
+.camera-lens-deck[data-layout=row]>.camera-video-viewport,.camera-lens-deck[data-layout=row]>.camera-secondary-viewport{position:relative;flex:1 1 0;min-width:0;width:auto;height:100%;inset:auto;aspect-ratio:auto!important}
+.camera-lens-deck[data-layout=row]>[data-primary=true]{order:0}.camera-lens-deck[data-layout=row]>[data-primary=false]{order:1}
+.camera-lens-deck[data-layout=row]>[data-primary=false]>.camera-live-actions{display:none}
 .camera-lens-deck[data-layout=pip]>[data-primary=false]>.camera-live-actions{display:none}
 .camera-lens-swap{position:absolute;z-index:7;min-width:0;min-height:0;border:0;background:transparent;color:var(--on-color,#fff);cursor:pointer;padding:0}.camera-lens-swap:disabled{cursor:default}.camera-lens-swap:focus-visible{outline:2px solid var(--focus-ring,#50c0df);outline-offset:-3px}
 .camera-lens-deck[data-layout=pip]{aspect-ratio:16/9}.camera-lens-deck[data-layout=pip]>.camera-video-viewport,.camera-lens-deck[data-layout=pip]>.camera-secondary-viewport{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto!important}

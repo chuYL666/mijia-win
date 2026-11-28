@@ -154,6 +154,30 @@ pub(crate) fn encrypt_optional_request_method_profile(
     Ok((fields, key))
 }
 
+/// Health cloud (`hlth.io.mi.com`) shares the MIoT signature scheme but keeps
+/// one continuous cipher for the whole query and never puts `ssecurity` on the
+/// wire; the server reads it from the token session instead.
+pub fn health_query(
+    path: &str,
+    data: &str,
+    security: &str,
+    nonce: &str,
+) -> Result<(BTreeMap<String, String>, Vec<u8>)> {
+    let key = signed_nonce(security, nonce)?;
+    let mut fields = BTreeMap::new();
+    if !data.is_empty() {
+        fields.insert("data".into(), data.into());
+    }
+    fields.insert("rc4_hash__".into(), signature("GET", path, &key, &fields));
+    let mut cipher = Rc4Drop::new(&key)?;
+    for value in fields.values_mut() {
+        *value = B64.encode(cipher.apply(value.as_bytes()));
+    }
+    fields.insert("signature".into(), signature("GET", path, &key, &fields));
+    fields.insert("_nonce".into(), nonce.into());
+    Ok((fields, key))
+}
+
 pub fn decrypt_response(key: &[u8], text: &str) -> Result<Vec<u8>> {
     rc4_drop(
         key,
@@ -205,6 +229,25 @@ mod tests {
             encrypt_optional_request_method_profile("GET", path, None, security, nonce, true)
                 .unwrap();
         assert_ne!(fields["signature"], get["signature"]);
+    }
+    #[test]
+    fn health_query_uses_one_cipher_and_keeps_ssecurity_off_the_wire() {
+        let (fields, _) = health_query(
+            "/app/v1/data/get_fitness_data_by_time",
+            r#"{"startTime":1,"endTime":2,"key":"weight","reverse":true}"#,
+            "AAECAwQFBgcICQoLDA0ODw==",
+            "AAECAwQFBgcBAgME",
+        )
+        .unwrap();
+        // The wire field is the encrypted copy of the signed hash.
+        assert_eq!(fields["rc4_hash__"], "Ps2FYCN7aDStwb8hVbXUh63k+ydpg3N07YADbQ==");
+        assert_eq!(
+            fields["data"],
+            "mN+dv/gWvfMvVSGPUoCYubOu8iQOs3uLdeGpMSB2rEob5UFl/RyToJ8dL5jhCYmdH0kizEtI4xXE"
+        );
+        assert_eq!(fields["signature"], "y0HoLwLFXcmh8m80BuO+q77sgnk=");
+        assert!(!fields.contains_key("ssecurity"));
+        assert_eq!(fields["_nonce"], "AAECAwQFBgcBAgME");
     }
     #[test]
     fn nonce_layout_is_eight_random_bytes_then_big_endian_minute() {

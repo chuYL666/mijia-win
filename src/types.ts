@@ -166,6 +166,18 @@ export interface AppError {
   retryable: boolean;
 }
 
+/** One weighing as the phone app shows it: scales upload through Bluetooth. */
+export interface ScaleRecord {
+  time: number;
+  weight: number;
+  bmi?: number | null;
+  bodyFat?: number | null;
+  muscle?: number | null;
+  water?: number | null;
+  score?: number | null;
+  visceralFat?: number | null;
+}
+
 export interface DeviceContext {
   homeId: string;
   generation: number;

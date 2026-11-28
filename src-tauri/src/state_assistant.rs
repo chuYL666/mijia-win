@@ -21,6 +21,20 @@ impl AppState {
         // assistant generation stable; only the transport SID was renewed.
         Ok(())
     }
+    /// Body scales reach the account's health records through the phone, so the
+    /// desktop client reads the same records instead of waiting for a property.
+    pub async fn scale_history(&self, days: u32) -> Result<Vec<crate::health::BodyRecord>> {
+        let (cloud, epoch) = self.assistant_identity().await?;
+        let credentials = cloud.credentials.copy_secret();
+        let session = self.assistant.saved_health(&credentials, epoch).await?;
+        match crate::health::body_records(&session, days).await {
+            Err(error) if error.kind == "healthAuth" => {
+                let fresh = self.assistant.refresh_health(&credentials, epoch).await?;
+                crate::health::body_records(&fresh, days).await
+            }
+            other => other,
+        }
+    }
     pub(crate) async fn assistant_identity(&self) -> Result<(Arc<Cloud>, u64)> {
         let inner = self.inner.lock().await;
         if !inner.authenticated() {

@@ -2,13 +2,14 @@ import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './c
 import {api} from '../api';
 import {nativeFullscreen} from '../desktop-fullscreen';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
-import {monitorPresets,monitorPresetKey,monitorPresetLimit,readMonitorPreset,writeMonitorPreset,type MonitorPreset} from '../monitor-layout';
+import {monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,readMonitorPreset,writeMonitorPreset,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
 import {element} from './dom';
 import {Tile} from './monitor-tile';
 import {dismissOnBackdrop,dismissOutsideMenu} from './dialog-dismiss';
 import './monitor-wall.css';
 import {selectedMonitorMembers,type MonitorCatalog} from '../monitor-catalog';
+import {cameraLensCount} from '../camera-profiles';
 type WallScope=Pick<MonitorContext,'allHomes'|'memberHomes'|'homeNames'>;
 type WallSelection={snapshot:HomeSnapshot;excluded:readonly string[];scope?:WallScope;account?:string};
 
@@ -18,8 +19,8 @@ export class MonitorWall {
  private tiles=new Map<string,Tile>();private connection:MonitorConnection;private key='';private context?:MonitorContext;private paused=false;private presentationHidden=false;private enabled=false;private hoverTimer?:ReturnType<typeof setTimeout>;private observer:ResizeObserver;
  private detail?:{tile:Tile;revision:number;leaseId:string;root:HTMLDialogElement;closing?:boolean};private detailEpoch=0;private detailOpening=false;private detailClosing:Promise<void>=Promise.resolve();
  private selection?:WallSelection;
- private groupKey='';private order:string[]=[];private qualities=new Map<string,string>();
- private page=0;private pageCount=0;private pageSize=1;
+ private groupKey='';private order:string[]=[];private qualities=new Map<string,string>();private cellCounts=new Map<string,number>();
+ private page=0;private pageCount=0;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
  private deferredRoster=false;
  private fullscreenTile?:{tile:Tile;events:AbortController};
@@ -65,11 +66,15 @@ export class MonitorWall {
   }
   const seen=new Set(this.order);
   const order=[...this.order.filter(did=>byId.has(did)),...[...byId.keys()].filter(did=>!seen.has(did))];
-  const maxPreset=monitorPresetLimit(order.length),preset=this.preferredPreset&&this.preferredPreset<=maxPreset?this.preferredPreset:maxPreset;
-  const pageSize=preset,pageCount=Math.ceil(order.length/pageSize);
-  const anchor=order.indexOf(this.tiles.keys().next().value??'');
-  const page=Math.min(this.pageSize!==pageSize&&!newGroup?Math.floor((anchor>=0?anchor:this.page*this.pageSize)/pageSize):this.page,Math.max(0,pageCount-1));
-  const visible=order.slice(page*pageSize,(page+1)*pageSize);
+  this.cellCounts=new Map(order.map(did=>[did,Math.max(1,cameraLensCount(byId.get(did)?.model??''))]));
+  // A dual camera shows both lenses side by side, so it fills two cells of the split.
+  const cells=order.reduce((total,did)=>total+(this.cellCounts.get(did)??1),0);
+  const maxPreset=monitorPresetLimit(cells),preset=this.preferredPreset&&this.preferredPreset<=maxPreset?this.preferredPreset:maxPreset;
+  const pages=this.pagesFor(preset,order),pageCount=Math.max(1,pages.length);
+  const anchor=this.tiles.keys().next().value;
+  const anchorPage=anchor?pages.findIndex(page=>page.includes(anchor)):-1;
+  const page=Math.max(0,Math.min(anchorPage>=0?anchorPage:this.page,pageCount-1));
+  const visible=pages[page]??[];
   const devices=visible.map(did=>byId.get(did)!);
   const key=JSON.stringify([groupKey,devices.map(d=>[d.did,d.model,!!d.sharedReadOnly,scope?.memberHomes?.[d.did]])]);
   // A roster refresh may add or reorder pages while a tile owns active media work.
@@ -81,7 +86,7 @@ export class MonitorWall {
   }
   this.deferredRoster=false;
   if(maxPreset!==this.maxPreset||order.length===0)this.closeSplitMenu(true);
-  this.order=order;this.maxPreset=maxPreset;this.preset=preset;this.pageSize=pageSize;this.pageCount=pageCount;this.page=page;
+  this.order=order;this.maxPreset=maxPreset;this.preset=preset;this.pageCount=pageCount;this.page=page;
   this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
   this.observer.observe(this.root);
   if(this.key!==key){
@@ -101,11 +106,20 @@ export class MonitorWall {
   const plan=this.selection;if(plan)this.update(plan.snapshot,plan.excluded,plan.scope,plan.account);
  }
  private resumeRoster():void{if(this.deferredRoster&&!this.paused&&!this.pageBusy())this.refreshSelection();}
- private splitPage(preset:MonitorPreset):number{return Math.floor(this.page*this.pageSize/preset);}
+ private pagesFor(preset:MonitorPreset,order:readonly string[]=this.order):string[][]{
+  const pages:string[][]=[];let current:string[]=[],used=0;
+  for(const did of order){
+   const need=this.cellCounts.get(did)??1;
+   if(current.length&&used+need>preset){pages.push(current);current=[];used=0;}
+   current.push(did);used+=need;
+  }
+  if(current.length)pages.push(current);
+  return pages;
+ }
  private splitBlocked(preset:MonitorPreset):boolean{
   if(!this.pageBusy())return false;
-  const start=this.splitPage(preset)*preset,visible=this.order.slice(start,start+preset);
-  return visible.length!==this.tiles.size||visible.some(did=>!this.tiles.has(did));
+  const live=[...this.tiles.keys()];
+  return !this.pagesFor(preset).some(page=>page.length===live.length&&page.every((did,index)=>did===live[index]));
  }
  private openSplitMenu(x:number,y:number,target:HTMLElement):void{
   if(!this.enabled||!this.order.length||this.paused||this.detail||this.detailOpening||this.fullscreenTile||
@@ -130,7 +144,7 @@ export class MonitorWall {
  private chooseSplit(preset:MonitorPreset):void{
   if(!this.splitMenu||this.paused||preset>this.maxPreset||this.splitBlocked(preset))return;
   const {returnTo}=this.splitMenu;this.closeSplitMenu();
-  this.preferredPreset=preset;writeMonitorPreset(this.presetKey,preset);this.refreshSelection();
+  this.preferredPreset=preset;writeMonitorPreset(this.presetKey,preset);this.page=0;this.refreshSelection();
   (returnTo.isConnected?returnTo:this.root).focus({preventScroll:true});
  }
  private updateSplitMenu():void{
@@ -185,6 +199,7 @@ export class MonitorWall {
    initialQuality:this.qualities.get(qualityKey),
    fullscreenInWall:()=>this.toggleFullscreenInWall(tile),
    rememberQuality:quality=>{this.qualities.set(qualityKey,quality);},
+   lensLayoutChange:()=>this.layout(),
    command:(revision,operation)=>this.connection.command(device.did,revision,operation),
    screenshot:(revision,png)=>this.connection.screenshot(device.did,revision,png),
    context:this.context?{homeId:this.context.memberHomes?.[device.did]??this.context.homeId,generation:this.context.generation,did:device.did}:undefined,
@@ -203,9 +218,28 @@ export class MonitorWall {
   if(this.layoutFrame!==undefined)return;
   this.layoutFrame=requestAnimationFrame(()=>{
    this.layoutFrame=undefined;if(!this.enabled)return;
-   sizeMonitorGrid(this.root,this.grid,this.preset,this.tiles.size);
+   sizeMonitorGrid(this.root,this.grid,this.preset,this.placeTiles());
    this.positionSplitMenu();
   });
+ }
+ /** Places every tile on the split grid; a dual camera spans two neighbouring cells so each lens gets its own cell. */
+ private placeTiles():number {
+  const {columns,rows}=monitorPresetGrid(this.preset);
+  const taken=Array.from({length:rows},()=>new Array<boolean>(columns).fill(false));
+  let used=0;
+  for(const tile of this.tiles.values())used+=this.placeTile(tile,taken,columns,rows);
+  return used;
+ }
+ private placeTile(tile:Tile,taken:boolean[][],columns:number,rows:number):number {
+  if(columns>=2&&tile.dualLenses)for(let row=0;row<rows;row++)for(let column=0;column<columns-1;column++){
+   if(taken[row][column]||taken[row][column+1])continue;
+   taken[row][column]=taken[row][column+1]=true;tile.setSplitLenses(true);tile.placeCell(row,column,2);return 2;
+  }
+  for(let row=0;row<rows;row++)for(let column=0;column<columns;column++){
+   if(taken[row][column])continue;
+   taken[row][column]=true;tile.setSplitLenses(false);tile.placeCell(row,column,1);return 1;
+  }
+  return 0;
  }
  private async openDetail(tile:Tile):Promise<void>{
   if(!this.enabled||this.paused||this.fullscreenTile||document.fullscreenElement===tile.root||this.detail||this.detailOpening)return;this.closeSplitMenu();this.detailOpening=true;
@@ -244,6 +278,6 @@ export class MonitorWall {
   if(this.layoutFrame!==undefined)cancelAnimationFrame(this.layoutFrame);this.layoutFrame=undefined;
   this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
   if(this.hoverTimer!==undefined)clearTimeout(this.hoverTimer);this.hoverTimer=undefined;document.body.classList.remove('monitor-mode','monitor-controls-visible');
-  this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pageSize=1;this.pager.root.hidden=true;
+  this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pager.root.hidden=true;
  }
 }

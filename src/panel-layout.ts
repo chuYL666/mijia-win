@@ -58,6 +58,14 @@ export function climateBindings(panel: DevicePanel | undefined, capabilities = p
       (serviceId==null||p.siid===serviceId));
     return matches.length === 1 ? capabilityBinding(panel, matches[0]) : undefined;
   };
+  // Ambient temperature belongs to the room, not to the unit's control service,
+  // so it is resolved across services and kept only when unambiguous.
+  const ambient = () => {
+    const matches = capabilities.properties.filter(p => p.role === 'environment.temperature' && p.kind === 'reading' && p.unit === 'celsius');
+    const local = matches.filter(p => serviceId == null || p.siid === serviceId);
+    const choice = local.length === 1 ? local[0] : matches.length === 1 ? matches[0] : undefined;
+    return choice ? capabilityBinding(panel, choice) : undefined;
+  };
   const on = bound('air-conditioner.on', ['power']);
   if (!on) return;
   const fanKinds: DeviceCapabilities['properties'][number]['kind'][] = ['enum', 'range'];
@@ -67,7 +75,7 @@ export function climateBindings(panel: DevicePanel | undefined, capabilities = p
     mode: bound('air-conditioner.mode', ['enum']),
     fan: bound('fan-control.fan-level', fanKinds) ?? bound('fan-control.speed-level', fanKinds)
       ?? bound('air-conditioner.fan-level', fanKinds),
-    indoor: bound('environment.temperature', ['reading'], 'celsius'),
+    indoor: ambient(),
     horizontal: bound('fan-control.horizontal-swing',['toggle'])??bound('air-conditioner.horizontal-swing',['toggle']),
     vertical: bound('fan-control.vertical-swing',['toggle'])??bound('air-conditioner.vertical-swing',['toggle']),
     relay: climateRelayBinding(panel,capabilities,serviceId),

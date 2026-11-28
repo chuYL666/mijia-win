@@ -25,6 +25,10 @@
 .monitor-tile>.device-stage .camera-lens-deck{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto!important}
 .monitor-tile>.device-stage .camera-lens-deck[data-layout=pip]>.camera-video-viewport,.monitor-tile>.device-stage .camera-lens-deck[data-layout=pip]>.camera-secondary-viewport{position:absolute;inset:0;width:100%;height:100%;padding:0!important;margin:0}
 .monitor-tile>.device-stage .camera-lens-deck[data-dual=true][data-layout=pip]>[data-primary=false]{inset:var(--camera-inset,8px) var(--camera-inset,8px) auto auto;width:30%;max-width:320px;height:auto;aspect-ratio:var(--inset-ratio,16/9)!important;z-index:5}
+/* A dual camera spanning two cells shows one lens per cell, split on the cell boundary. */
+.monitor-tile>.device-stage .camera-lens-deck[data-layout=row]{background:#292929}
+.monitor-tile>.device-stage .camera-lens-deck[data-layout=row]>.camera-video-viewport,.monitor-tile>.device-stage .camera-lens-deck[data-layout=row]>.camera-secondary-viewport{position:relative;inset:auto;width:auto;flex:1 1 0;height:100%!important;aspect-ratio:auto!important;padding:0;margin:0}
+.monitor-tile>.device-stage .camera-lens-deck[data-layout=row]>.camera-secondary-viewport .camera-live-actions{display:none}
 .monitor-tile>.device-stage .camera-lens-swap{pointer-events:auto}.monitor-tile .camera-secondary-state{pointer-events:none}.monitor-tile .camera-lens-deck[data-primary-lens="10"] .camera-video-overlay{font-size:11px;padding:3px}
 @container(max-width:360px){.monitor-tile>.device-stage .camera-lens-deck[data-dual=true][data-layout=pip]>[data-primary=false],.monitor-tile .camera-lens-deck[data-layout=pip]>.camera-lens-swap{top:4px;right:4px}}
 .monitor-detail>.device-stage{padding:0;background:transparent;display:block}

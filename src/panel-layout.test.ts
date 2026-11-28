@@ -160,6 +160,17 @@ describe('原版布局的实际协议绑定', () => {
     expect(findProperty(panel, ['environment'], ['temperature'])).toEqual(indoor);
     expect(findProperty(panel, ['air-conditioner'], ['temperature'])).toBeUndefined();
   });
+  it('空调从环境服务读取室内温度，不受控制服务编号限制', () => {
+    const on: Property = { ...p, name: 'on', siid: 2, piid: 1, format: 'bool', unit: null, access: ['read', 'write'], value: true };
+    const target: Property = { ...p, name: 'target-temperature', siid: 2, piid: 3, format: 'int8', unit: 'celsius', access: ['read', 'write'], value: 26, valueRange: [16, 32, 1], valueList: null };
+    const indoor: Property = { ...p, name: 'temperature', siid: 4, piid: 1, format: 'float', unit: 'celsius', access: ['read'], value: 23.5 };
+    const panel: DevicePanel = { did: 'air', model: 'xiaomi.aircondition.mt6', specType: 'urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-mt6:1', services: [
+      { siid: 2, name: 'air-conditioner', description: '', properties: [on, target], actions: [] },
+      { siid: 4, name: 'environment', description: '', properties: [indoor], actions: [] },
+    ] };
+    expect(climateBindings(panel, undefined, 2)?.indoor).toEqual(indoor);
+    expect(climateBindings(panel, undefined, 2)?.target).toEqual(target);
+  });
   it('空调升降温遵守设备实际范围与步长，并拒绝边界、未知或错误回读', () => {
     const temperature: Property = { ...p, name: 'target-temperature', format: 'uint8', valueRange: [16, 32, 1], value: 22 };
     expect(climateStepValue(temperature, -1)).toBe(21);

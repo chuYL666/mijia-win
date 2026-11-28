@@ -22,6 +22,7 @@ export interface MonitorTileActions {
  fullscreenInWall:()=>boolean;
  initialQuality?:string;
  rememberQuality?:(quality:string)=>void;
+ lensLayoutChange?:()=>void;
  command:(revision:number,operation:MonitorOperation)=>Promise<CameraReply>;
  screenshot:(revision:number,png:string)=>Promise<SavedCameraMedia|null>;
  open:()=>void;
@@ -40,6 +41,7 @@ export class Tile {
  private closeQualityListeners?:()=>void;
  private talkingMark=cameraTalkingStatus('monitor-talking-mark');
  private recoveryQuality?:string;private qualityRecoveries=0;private pendingQuality?:string;private qualityWriting=false;private quality='sd';private qualities:CameraFeatures['qualities']=[];private recording=false;private busy=false;private actionEpoch=0;
+ private splitAllowed=false;private dualSeen=false;
  get blocksSuspension():boolean{return this.resourcePaused?this.protectedWork:this.recording||this.busy||this.qualityWriting||this.page.blocksSuspension;}
  private resourcePaused=false;
  get resourceIsPaused():boolean{return this.resourcePaused;}
@@ -174,6 +176,26 @@ export class Tile {
  private recoverQuality(quality:string):boolean{if(this.qualityRecoveries>=1)return false;this.qualityRecoveries++;this.recoveryQuality=quality;this.reconnect();return true;}
  get routeRevision():number{return this.revision;}
  get isBorrowed():boolean{return !!this.poster;}
+ /** The live stream currently carries both lenses, so the wall may give each picture its own cell. */
+ get dualLenses():boolean{return this.page.dualLenses;}
+ /** Side-by-side lens layout used when the wall lets this camera occupy two cells. */
+ setSplitLenses(allowed:boolean):void{
+  this.splitAllowed=allowed;
+  if(this.page.splitLenses!==allowed)this.page.setSplitLenses(allowed);
+  this.root.toggleAttribute('data-split-lenses',allowed&&this.page.dualLenses);
+ }
+ placeCell(row:number,column:number,span:number):void{
+  const vertical=String(row+1),horizontal=span>1?`${column+1} / span ${span}`:String(column+1);
+  if(this.root.style.gridRow!==vertical)this.root.style.gridRow=vertical;
+  if(this.root.style.gridColumn!==horizontal)this.root.style.gridColumn=horizontal;
+ }
+ private syncDualLenses():void{
+  const dual=this.page.dualLenses;
+  if(dual===this.dualSeen)return;
+  this.dualSeen=dual;this.root.toggleAttribute('data-dual-lenses',dual);
+  this.root.toggleAttribute('data-split-lenses',dual&&this.splitAllowed);
+  this.actions.lensLayoutChange?.();
+ }
  takeView():HTMLElement {
   if(!this.poster){const image=document.createElement('img');image.className='monitor-last-frame';image.alt='';if(this.page.hasDecodedVideo)try{image.src='data:image/png;base64,'+this.page.screenshotPixels();}catch{/* Retain black placeholder when no frame is available. */}this.poster=image;this.root.prepend(image);}
   this.page.setMonitorPresentation(false);this.page.syncControls(this.quality,this.recording);return this.page.stage;
@@ -199,7 +221,7 @@ export class Tile {
    if(event.state==='operation-error'&&event.error)this.showNotice(event.error.message);
    if(!cloud)this.events.push(event);
   }
-  if(this.root.dataset.playing!=='true')this.status('connecting');this.updateButtons();
+  if(this.root.dataset.playing!=='true')this.status('connecting');this.updateButtons();this.syncDualLenses();
  }
  private onFrame({lensId,count}:CameraFrameNotice):void{
   if(this.disposed||this.failed||this.resourcePaused)return;
@@ -211,6 +233,7 @@ export class Tile {
   if(lensId===this.page.primaryLensId)data.decodedFrames=String(count);
   if(!ready){data.playing='true';this.state.hidden=true;}
   if(!ready||changed)this.updateButtons();
+  this.syncDualLenses();
   if(this.recoveryQuality&&!this.qualityWriting){const quality=this.recoveryQuality;this.recoveryQuality=undefined;void this.changeQuality(quality,true);}
  }
  private status(state:string):void {

@@ -77,6 +77,7 @@ export const api = {
   openMonitorWindow:()=>call<void>('open_monitor_window'),
   closeMonitorWindow:()=>call<void>('close_monitor_window'),
   monitorWindowHome:()=>call<string|null>('monitor_window_home'),
+  scaleHistory:(days=120)=>call<import('./types').ScaleRecord[]>('scale_history',{days}),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),
   changeMonitorSelection:(scope:string,homeId:string,did:string,excluded:boolean)=>call<import('./monitor-catalog').MonitorCatalog>('change_monitor_selection',{scope,homeId,did,excluded}),
   createMonitor:(c:import('./monitor').MonitorContext,dids:string[])=>c.allHomes?call<string>('create_monitor_all',{generation:c.generation,dids}):call<string>('create_monitor',{homeId:c.homeId,generation:c.generation,dids}),

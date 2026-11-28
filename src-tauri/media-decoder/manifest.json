@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "version": "9.0.2",
+    "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+    "sourceSha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+    "assemblerUrl": "https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/win64/nasm-2.16.03-win64.zip",
+    "assemblerSha256": "3ee4782247bcb874378d02f7eab4e294a84d3d15f3f6ee2de2f47a46aa7226e6",
+    "license": "LGPL-2.1-or-later",
+    "network": false,
+    "configure": "native/build-decoder.sh",
+    "worker": "native/media-decoder.c",
+    "decoders": [
+      "h264",
+      "hevc",
+      "aac",
+      "opus",
+      "pcm_s16le",
+      "pcm_alaw",
+      "pcm_mulaw"
+    ],
+    "demuxers": [
+      "mpegts",
+      "mov"
+    ]
+  },
+  "files": [
+    {
+      "file": "COPYING.LGPLv2.1",
+      "bytes": 26517,
+      "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30"
+    },
+    {
+      "file": "avcodec-63.dll",
+      "bytes": 2079232,
+      "sha256": "3b26775270b3d9f931997455b6151c004ad6877ee4d1228981484511ceadc439"
+    },
+    {
+      "file": "avformat-63.dll",
+      "bytes": 428032,
+      "sha256": "3958f1af21e9226b81e3dcc91a7d425f0274f6cf9dde5ec9e5c2e2b4ae7dba43"
+    },
+    {
+      "file": "avutil-61.dll",
+      "bytes": 688128,
+      "sha256": "192c1106dffcc6cc5c7588137ff3b7b6659b648da0c4f6b2713fdfc4cb6c5166"
+    },
+    {
+      "file": "build-decoder.sh",
+      "bytes": 1180,
+      "sha256": "2290e979fe9ba17f8c9518e6753099bd15b75171d81a279e4c6fcc63717ecd30"
+    },
+    {
+      "file": "ffmpeg-source.tar.xz",
+      "bytes": 12040788,
+      "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
+    },
+    {
+      "file": "media-decoder.json",
+      "bytes": 619,
+      "sha256": "29c2c341693dcbe64477854da914020bf914f18bc9b895708d4ee0d0da5c78e2"
+    },
+    {
+      "file": "mijia-media-decoder.exe",
+      "bytes": 138693,
+      "sha256": "88f3d98e7e9e42560c29c6d0970921f3b8903a54af4a4b5f9510623ebc70828c"
+    },
+    {
+      "file": "swresample-7.dll",
+      "bytes": 107520,
+      "sha256": "b61408669581495ff6084fdee1962e4f68077383068c02c167c90ae2291c26e2"
+    },
+    {
+      "file": "swscale-10.dll",
+      "bytes": 920576,
+      "sha256": "82a2f7d94d19327a95c775f563e0d61bcc669627be99a70d4179aa86bc51b201"
+    }
+  ]
+}
