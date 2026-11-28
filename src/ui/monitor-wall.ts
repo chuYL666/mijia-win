@@ -1,7 +1,6 @@
 import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './camera-control-view';
 import {api} from '../api';
 import {nativeFullscreen} from '../desktop-fullscreen';
-import {isTauri} from '@tauri-apps/api/core';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
 import {monitorPresets,monitorPresetKey,monitorPresetLimit,readMonitorPreset,writeMonitorPreset,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
@@ -12,10 +11,6 @@ import './monitor-wall.css';
 import {selectedMonitorMembers,type MonitorCatalog} from '../monitor-catalog';
 type WallScope=Pick<MonitorContext,'allHomes'|'memberHomes'|'homeNames'>;
 type WallSelection={snapshot:HomeSnapshot;excluded:readonly string[];scope?:WallScope;account?:string};
-
-let windowTransition=Promise.resolve();
-export function settleMonitorWindow():Promise<void>{return windowTransition;}
-function monitorWindow(enabled:boolean,error:(e:unknown)=>void){if(isTauri())windowTransition=windowTransition.catch(()=>{}).then(()=>api.monitorWindow(enabled)).catch(error);}
 
 
 export class MonitorWall {
@@ -36,6 +31,7 @@ export class MonitorWall {
    return detail?.tile.device.did===row.did&&detail.revision===row.revision&&detail.tile.page.acceleratedReplay;
   });
   this.root.append(this.grid,this.empty,this.pager.root);this.root.setAttribute('aria-label','监控模式');
+  this.empty.hidden=true;
   this.root.tabIndex=0;
   this.root.addEventListener('pointermove',e=>{if(e.clientY<60)this.reveal();});
   this.root.addEventListener('contextmenu',event=>{
@@ -53,10 +49,10 @@ export class MonitorWall {
  get active():boolean{return this.enabled;}
  get blocksSuspension():boolean{return this.detailOpening||!!this.detail?.closing||[...this.tiles.values()].some(tile=>tile.blocksSuspension);}
  updateAll(view:MonitorCatalog):void {
-  const members=selectedMonitorMembers(view);if(!members.length){this.close();return;}
+  const members=selectedMonitorMembers(view);
   const memberHomes=Object.fromEntries(members.map(({home,device})=>[device.did,home.id]));
   const homeNames=Object.fromEntries(members.map(({home})=>[home.id,home.name]));
-  this.update({homeId:members[0].home.id,generation:view.generation,devices:members.map(m=>m.device)},[],{allHomes:true,memberHomes,homeNames},view.scope);
+  this.update({homeId:members[0]?.home.id??'',generation:view.generation,devices:members.map(m=>m.device)},[],{allHomes:true,memberHomes,homeNames},view.scope);
  }
  update(snapshot:HomeSnapshot,excluded:readonly string[],scope?:WallScope,account?:string):void {
   this.selection={snapshot,excluded,scope,account};
@@ -86,7 +82,7 @@ export class MonitorWall {
   this.deferredRoster=false;
   if(maxPreset!==this.maxPreset||order.length===0)this.closeSplitMenu(true);
   this.order=order;this.maxPreset=maxPreset;this.preset=preset;this.pageSize=pageSize;this.pageCount=pageCount;this.page=page;
-  if(!this.enabled)monitorWindow(true,this.error);this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
+  this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
   this.observer.observe(this.root);
   if(this.key!==key){
    this.leaveTileFullscreen();this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.key=key;this.context={homeId:snapshot.homeId,generation:snapshot.generation,...scope};
@@ -246,7 +242,7 @@ export class MonitorWall {
  close():void {
   this.closeSplitMenu();this.leaveTileFullscreen();this.deferredRoster=false;
   if(this.layoutFrame!==undefined)cancelAnimationFrame(this.layoutFrame);this.layoutFrame=undefined;
-  if(this.enabled)monitorWindow(false,this.error);this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
+  this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
   if(this.hoverTimer!==undefined)clearTimeout(this.hoverTimer);this.hoverTimer=undefined;document.body.classList.remove('monitor-mode','monitor-controls-visible');
   this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pageSize=1;this.pager.root.hidden=true;
  }

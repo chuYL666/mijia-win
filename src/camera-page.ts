@@ -196,21 +196,35 @@ export class CameraPlayer{
  }
  private configureLenses():void{
   const lens=this.features?.lenses?.find(l=>l.id!==0);
-  if(this.secondary?.lensId!==lens?.id){this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;
-   this.secondaryTools=undefined;
-   if(lens){this.secondary=new CameraLensPlayer(lens.id,stats=>{if(!this.clip&&!this.cloudEvent&&this.stage.dataset.videoMode==='live')this.qualityReadings.observe(lens.id,stats,String(this.secondary?.streamRevision??-1),this.secondary?.liveQuality);this.updateQualityLabels();this.stage.dispatchEvent(new CustomEvent<CameraFrameNotice>('camera-frame',{detail:{lensId:lens.id,count:stats.count}}));},message=>{this.updateQualityLabels();this.setMessage(message);});this.secondary.setPresentationHidden(this.monitorHidden);setMediaContext(this.secondary.video,()=>this.context);this.secondary.video.setAttribute('aria-label',lens.label+'实时画面');this.secondary.viewport.tabIndex=0;this.secondary.viewport.setAttribute('aria-label',lens.label+'视频及播放工具');this.secondaryTools=new CameraLiveToolbar([
-    {source:this.powerButton,press:()=>{void this.changePower();}},
-    {node:this.secondaryShot},
-    {node:this.secondaryRecord},
-    {source:this.qualityButton,press:()=>this.openQuality(this.secondaryTools?.root.querySelector<HTMLButtonElement>('.camera-quality-button')??this.qualityButton)},
-    {source:this.fullscreenButton,press:()=>{if(this.secondary)this.toggleLensFullscreen(this.secondary.viewport);}},
-   ]);for(const event of ['loadeddata','emptied'])this.secondary.video.addEventListener(event,()=>this.updateMediaButtons(!!this.session&&this.busy&&!this.stopping));this.secondaryTools.root.style.setProperty('--camera-live-tools','5');this.secondary.viewport.append(this.secondaryTools.root);this.lensDeck.append(this.secondary.viewport);}
-  }
+  // A lens discovered from the live stream survives a feature refresh that
+  // still declares a single picture for this firmware.
+  if(lens||!this.secondary)this.ensureSecondary(lens?.id,lens?.label);
   this.lensDeck.append(this.swap);this.renderLenses();
   const context=this.context,key=context?JSON.stringify([context.homeId,context.generation,context.did,this.features?.lenses?.map(l=>l.id)]):'';
   if(context&&this.secondary&&key!==this.lensPreferenceKey){this.lensPreferenceKey=key;const version=this.lensChoiceVersion;
    void primaryCameraLens(context,this.features?.lenses?.map(l=>l.id)??[0]).then(id=>{if(sameContext(context,this.context)&&version===this.lensChoiceVersion&&!this.recording&&!this.recordingPending){this.selectedLens=id;this.renderLenses();}}).catch(e=>this.showError(e));
   }
+ }
+/** The second picture can also arrive from an unregistered dual firmware, so the
+ * lens identity comes either from the resolved profile or from the live stream. */
+private ensureSecondary(lensId?:number,label?:string):void{
+  if(this.secondary?.lensId===lensId)return;
+  this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;
+  if(lensId===undefined)return;
+  const name=label??(lensId===10?'固定镜头':`镜头 ${lensId}`);
+  const player=new CameraLensPlayer(lensId,stats=>{if(!this.clip&&!this.cloudEvent&&this.stage.dataset.videoMode==='live')this.qualityReadings.observe(lensId,stats,String(this.secondary?.streamRevision??-1),this.secondary?.liveQuality);this.updateQualityLabels();this.stage.dispatchEvent(new CustomEvent<CameraFrameNotice>('camera-frame',{detail:{lensId,count:stats.count}}));},message=>{this.updateQualityLabels();this.setMessage(message);});
+  this.secondary=player;player.setPresentationHidden(this.monitorHidden);setMediaContext(player.video,()=>this.context);
+  player.video.setAttribute('aria-label',name+'实时画面');player.viewport.tabIndex=0;player.viewport.setAttribute('aria-label',name+'视频及播放工具');
+  this.secondaryTools=new CameraLiveToolbar([
+    {source:this.powerButton,press:()=>{void this.changePower();}},
+    {node:this.secondaryShot},
+    {node:this.secondaryRecord},
+    {source:this.qualityButton,press:()=>this.openQuality(this.secondaryTools?.root.querySelector<HTMLButtonElement>('.camera-quality-button')??this.qualityButton)},
+    {source:this.fullscreenButton,press:()=>{if(this.secondary)this.toggleLensFullscreen(this.secondary.viewport);}},
+   ]);
+  for(const event of ['loadeddata','emptied'])player.video.addEventListener(event,()=>this.updateMediaButtons(!!this.session&&this.busy&&!this.stopping));
+  this.secondaryTools.root.style.setProperty('--camera-live-tools','5');
+  player.viewport.append(this.secondaryTools.root);this.lensDeck.append(player.viewport);
  }
  private swapLens():void{if(!this.monitorPresentation||!this.secondary||this.recording||this.operation||this.recordingPending||this.browserView!=='live')return;this.selectedLens=this.selectedLens===0?this.secondary.lensId:0;++this.lensChoiceVersion;this.renderLenses();if(this.context)void rememberCameraLens({...this.context},this.selectedLens).catch(e=>this.showError(e));}
  private failPrimary(message:string):void{
@@ -571,6 +585,11 @@ export class CameraPlayer{
      void this.endTalk();
      this.setMessage('摄像头已结束通话，请重新开启。');
     }
+    continue;
+   }
+   if(event.state==='lens-available'){
+    const lens=event.lensId??0;
+    if(lens!==0&&!this.clip&&!this.cloudEvent&&this.secondary?.lensId!==lens){this.ensureSecondary(lens);this.renderLenses();this.updateMediaButtons(!!this.session&&this.busy&&!this.stopping);}
     continue;
    }
    if(event.state==='audio'&&this.stage.dataset.cameraAlbum==='true')continue;

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <title>米家监控</title>
+    <script src="/appearance.js"></script>
+    <script>
+      /* A video wall reads as a black surface whatever the desktop theme is. */
+      document.documentElement.dataset.appearance = 'dark';
+      document.documentElement.dataset.theme = 'dark';
+      document.documentElement.style.colorScheme = 'dark';
+      document.documentElement.style.backgroundColor = '#000';
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/src/assets/brand/app-icon-blue.svg" />
+    <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}</style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/monitor-window.ts"></script>
+  </body>
+</html>

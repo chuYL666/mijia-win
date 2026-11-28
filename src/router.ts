@@ -42,7 +42,7 @@ export class RouterState {
   if(this.timer)clearTimeout(this.timer);this.timer=undefined;
   const epoch=this.epoch,current=()=>epoch===this.epoch&&sameContext(context,this.context);
   this.loading=true;this.changed();
-  try{const report=await this.read({...context});if(!current())return;if(report.did!==context.did||report.model!==routerModel)throw{kind:'protocol',message:'路由器状态与当前设备不匹配。',retryable:false};this.report=report;this.error=undefined;}
+  try{const report=await this.read({...context});if(!current())return;if(report.did!==context.did)throw{kind:'protocol',message:'路由器状态与当前设备不匹配。',retryable:false};this.report=report;this.error=undefined;}
   catch(error){if(!current())return;this.error=normalizeError(error);this.failed(this.error);}
   finally{if(current()){this.loading=false;this.changed();if(this.error?.kind!=='authExpired')this.timer=setTimeout(()=>{this.timer=undefined;void this.load(context);},10000);}}
  }

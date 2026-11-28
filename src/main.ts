@@ -1,6 +1,6 @@
 import {dropdownMenu,hasOpenDropdown} from './ui/dropdown';
 import {propertyEditorInput} from './ui/property-editor';
-import {backgroundWork,monitorInBackground,ResourceRevisions,setVisualWorkPaused,type ResourceState} from './background-work';
+import {backgroundWork,ResourceRevisions,setVisualWorkPaused,type ResourceState} from './background-work';
 import {preferredHome,rememberHome} from './home-selection';
 import {listenResourceState} from './resource-events';
 import {IdentityIndex} from './identity-index';
@@ -19,12 +19,12 @@ import {deviceArtwork as renderDeviceArtwork} from './ui/device-artwork';
 import {deviceUnavailableContent,deviceUnavailablePage} from './ui/device-unavailable';
 import * as sharedDeviceViews from './ui/device-presenters';
 import {monitorEligible} from './monitor';
-import {MonitorCatalogController,selectedMonitorMembers} from './monitor-catalog';
+import {MonitorCatalogController} from './monitor-catalog';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {isTauri,invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
-import {nativeFullscreen,adoptFullscreen,setNativeFullscreen} from './desktop-fullscreen';
+import {adoptFullscreen} from './desktop-fullscreen';
 import {dismissOnBackdrop} from './ui/dialog-dismiss';
 import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
@@ -63,7 +63,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {RouterState,routerModel,routerPageEligible} from './router';
+import {RouterState,routerPageEligible} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
 import type {HomeCardEntry,HomeCardIntent,HomeCardReport} from './types';
@@ -71,7 +71,6 @@ import { icon, officialIcon, type IconName } from './icons';
 import { orderedRooms, visibleHomeDevices } from './home-order';
 import { cardSizeForRoom, localDevices, mergeVisibleOrder, PreferenceOperations, type PreferenceChange } from './local-preferences';
 import {settingsPage,createSettingsViewState,captureSettingsView,restoreSettingsView} from './ui/settings-page';
-import type {MonitorWall} from './ui/monitor-wall';
 import { washerPage, type WasherView } from './ui/washer-page';
 import {WasherCommands} from './washer-commands';
 import {WasherRuntimeCommands,washerHomeStatus,washerProgramsLocked,washerRuntimeHasDetail,type WasherRuntimeControl} from './washer-runtime';
@@ -86,6 +85,7 @@ import type {CardSize} from './card-size';
 import { bindScrollStrip } from './ui/scroll-strip';
 import {PurifierCommands,newPurifierView,type PurifierView} from './purifier';
 import {purifierPage} from './ui/purifier-page';
+import {scalePage} from './ui/scale-page';
 import {purifierSettingsPage} from './ui/purifier-settings-page';
 import {PurifierOptions} from './purifier-options';
 import {purifierGuidePage} from './ui/purifier-guide';
@@ -537,12 +537,10 @@ export class App {
   private settingsOpen = false;
   private settingsView=createSettingsViewState();
   private monitorSettingsReturn?:typeof this.settingsView;
-  private monitorRunning=false;private monitorAllActive=false;private monitorStartEpoch=0;
+  private monitorRunning=false;private monitorStartEpoch=0;
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
-  private monitorExitLatch=false;private suppressStartupMonitor=false;
   private monitorMinimized=false;
-  private monitorWall?:MonitorWall;
-  private monitorModule?:typeof import('./ui/monitor-wall');
+  private monitorOpening=false;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -594,12 +592,13 @@ export class App {
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
       for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer])clearTimeout(timer);
-      this.monitorWall?.close();this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
+      this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
       const registered=await Promise.allSettled([
         listen<{fullscreen:boolean;visible:boolean;minimized:boolean}>('desktop-native-state',event=>{adoptFullscreen(event.payload.fullscreen);window.dispatchEvent(new CustomEvent('desktop-window-state',{detail:{minimized:event.payload.minimized||!event.payload.visible}}));}),
         listen<string>('desktop-action',event=>{void this.desktopAction(event.payload);}),
+        listen<boolean>('monitor-window-state',event=>{if(!event.payload&&this.monitorRunning){this.monitorRunning=false;this.render();}}),
         listen('desktop-widgets-changed',()=>{void this.refreshWidgetSupport();}),
         listen<WidgetView>('desktop-widget-state',event=>this.acceptWidget(event.payload)),
         listen<{homeId:string;did:string}>('desktop-widget-open',event=>{void this.openDesktopWidget(event.payload.homeId,event.payload.did);}),
@@ -622,10 +621,10 @@ export class App {
     }
     document.addEventListener('click',event=>{if(this.startupIntent==='pending'&&this.session?.loggedIn&&(event.target as Element)?.closest('.home-topbar,.room-tabs,.settings-page,.device-card'))this.startupIntent='cancelled';},{capture:true,signal:this.lifetime.signal});
     document.addEventListener('click',()=>{this.motionFromInteraction=true;queueMicrotask(()=>{this.motionFromInteraction=false;});},{capture:true,signal:this.lifetime.signal});
-    window.addEventListener('monitor-exit',()=>{if(this.monitorWall?.active)this.exitMonitor();},{signal:this.lifetime.signal});
+    window.addEventListener('monitor-exit',()=>this.exitMonitor(),{signal:this.lifetime.signal});
     window.addEventListener('desktop-window-state',event=>{this.monitorMinimized=!!(event as CustomEvent<{minimized:boolean}>).detail?.minimized;this.syncWindowPolling();},{signal:this.lifetime.signal});
     document.addEventListener('visibilitychange',()=>this.syncWindowPolling(),{signal:this.lifetime.signal});
-    document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(this.monitorWall?.active){event.preventDefault();event.stopImmediatePropagation();if(this.monitorWall.dismissPopup()||this.monitorWall.leaveTileFullscreen())return;if(!document.fullscreenElement&&nativeFullscreen())void setNativeFullscreen(false);else this.monitorWall.handleEscape();}else if(this.cameraPlayer?.stage.isConnected&&this.cameraPlayer.dismissPopup()){event.preventDefault();event.stopImmediatePropagation();}},{capture:true,signal:this.lifetime.signal});
+    document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if(this.cameraPlayer?.stage.isConnected&&this.cameraPlayer.dismissPopup()){event.preventDefault();event.stopImmediatePropagation();}},{capture:true,signal:this.lifetime.signal});
     window.addEventListener('resize',()=>{this.closeDeviceMenu();this.cardPress.clear();this.drag.cancel();this.sceneDrag.cancel();for(const grid of this.root.querySelectorAll<HTMLElement>('.device-grid'))sizeDeviceGrid(grid);for(const host of this.root.querySelectorAll<HTMLElement>('.home-screen .scene-shortcuts'))sizeSceneShortcuts(host);},{signal:this.lifetime.signal});
     document.addEventListener('click',event=>{
       const target=event.target;if(!(target instanceof Element))return;
@@ -738,16 +737,8 @@ export class App {
     if(this.workPaused){this.resourceRenderPending=true;return;}
     captureSettingsView(this.root,this.settingsView);
     this.monitorCatalog.setAccount(this.session?.loggedIn?this.application.data?.scope??null:null);
-    const monitor=this.preferences.view?.monitor;
     if(this.settingsOpen&&this.settingsView.category==='monitor'&&this.preferences.view?.monitorAllHomes&&!this.monitorCatalog.data&&!this.monitorCatalog.loading&&!this.monitorCatalog.error)void this.monitorCatalog.load();
-    if(!this.settingsOpen&&this.session?.loggedIn&&this.snapshot&&this.monitorWall&&this.monitorRunning&&!this.monitorExitLatch&&!this.suppressStartupMonitor&&!this.context){
-      if(!this.root.contains(this.monitorWall.root))this.root.replaceChildren(this.monitorWall.root);
-      if(this.monitorAllActive&&this.monitorCatalog.data)this.monitorWall.updateAll(this.monitorCatalog.data);
-      else this.monitorWall.update(this.snapshot,monitor?.excludedDeviceIds??[],undefined,
-        this.session.userId?JSON.stringify([this.session.region,this.session.userId]):undefined);
-      return;
-    }
-    if(this.monitorWall?.active)this.monitorWall?.close();
+    // The wall lives in its own window, so the household page always renders.
     // Keep the native pointer owner mounted while reads or metadata resolve.
     // A close, account/home change or action dialog must still replace it.
     if(this.context&&sameContext(this.renderedContext,this.context)&&!this.settingsOpen&&!this.accountOpen&&this.root.querySelector('.device-page [data-interacting="true"]'))return;
@@ -882,22 +873,22 @@ export class App {
     force=force||this.startupForced;if(force)this.startupForced=true;
     if(!force&&this.startupIntent!=='pending')return;
     if(!force&&!data.settings.startupMonitor){this.startupIntent='done';return;}
-    const target=data.settings.startupHome??(force&&data.scope&&this.selectedHomeId?{scope:data.scope,homeId:this.selectedHomeId}:null);if(!target||target.scope!==data.scope){this.startupIntent='done';this.suppressStartupMonitor=true;this.monitorWall?.close();this.render();return;}
+    const target=data.settings.startupHome??(force&&data.scope&&this.selectedHomeId?{scope:data.scope,homeId:this.selectedHomeId}:null);if(!target||target.scope!==data.scope){this.startupIntent='done';this.render();return;}
     if('allHomes' in target){
       this.startupIntent='done';this.startupForced=false;this.preferences.change({operation:'setMonitorAllHomes',value:true});
-      await this.beginMonitor(true);if(this.monitorRunning){await this.monitorModule?.settleMonitorWindow();await setNativeFullscreen(true);}return;
+      await this.beginMonitor(true);return;
     }
     if(this.snapshot?.homeId!==target.homeId){if(force&&this.homes.some(h=>h.id===target.homeId)){this.startupIntent='pending';await this.selectHome(target.homeId);}return;}
     const preferences=this.preferences.view;if(!preferences){this.retryStartup();return;}
-    const selected=this.snapshot.devices.filter(d=>monitorEligible(d)&&!preferences.monitor?.excludedDeviceIds.includes(d.did));this.startupIntent='done';this.startupForced=false;if(!selected.length){this.suppressStartupMonitor=true;this.monitorWall?.close();this.render();return;}
-    this.suppressStartupMonitor=false;this.settingsOpen=false;this.clearPanel();this.monitorExitLatch=false;this.preferences.change({operation:'setMonitorAllHomes',value:false});await this.beginMonitor(false);if(this.monitorRunning){await this.monitorModule?.settleMonitorWindow();await setNativeFullscreen(true);}
+    const selected=this.snapshot.devices.filter(d=>monitorEligible(d)&&!preferences.monitor?.excludedDeviceIds.includes(d.did));this.startupIntent='done';this.startupForced=false;if(!selected.length){this.render();return;}
+    this.settingsOpen=false;this.clearPanel();this.preferences.change({operation:'setMonitorAllHomes',value:false});await this.beginMonitor(false);
   }
   private async desktopAction(action:string):Promise<void>{
     if(action==='background'){this.inBackground=true;this.syncWindowPolling();return;}
     const wasBackground=this.inBackground;this.inBackground=false;
     if(wasBackground)this.syncWindowPolling();
     if(action==='settings'){this.startupIntent='cancelled';this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;this.clearPanel();this.render();await this.application.load();return;}
-    if(action==='monitor'){await this.application.load();await this.maybeStartupMonitor(true);return;}
+    if(action==='monitor'){await this.application.load();if(!this.monitorRunning)await this.beginMonitor();return;}
   }
   private async loadHomes(): Promise<void> {
     const epoch = ++this.homeEpoch;
@@ -908,7 +899,7 @@ export class App {
       this.homes = homes; this.homesLoading = false; this.render();
       const target=this.application.data?.settings.startupHome;
       const startup=this.startupIntent==='pending'&&this.application.data?.settings.startupMonitor&&target?.scope===this.application.data.scope;
-      if(startup&&target&&'homeId' in target&&!homes.some(h=>h.id===target.homeId)){this.startupIntent='done';this.suppressStartupMonitor=true;}
+      if(startup&&target&&'homeId' in target&&!homes.some(h=>h.id===target.homeId))this.startupIntent='done';
       const homeId=preferredHome(homes,this.session,this.selectedHomeId,startup&&target&&'homeId' in target?target.homeId:undefined);
       if (homeId) await this.selectHome(homeId);
       else { this.selectedHomeId = ''; this.snapshot = undefined; this.render(); }
@@ -969,7 +960,7 @@ export class App {
     if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
     if (this.backgroundPaused() || !this.session?.loggedIn || !this.snapshot || this.sessionNotice) return;
     this.homeRefreshTimer = setTimeout(() => {
-      if (this.editing() || this.homeBusy || this.context || this.settingsOpen || this.monitorWall?.active) this.scheduleHomeRefresh();
+      if (this.editing() || this.homeBusy || this.context || this.settingsOpen) this.scheduleHomeRefresh();
       else void this.refreshDevices(true);
     }, 30_000);
   }
@@ -996,12 +987,12 @@ export class App {
     this.scheduleVisibleState(0);
   }
   private scheduleVisibleState(delay=this.stateDelay):void{
-    if(this.stateTimer||this.disposed||this.backgroundPaused()||!this.snapshot||!this.session?.loggedIn||this.sessionNotice||this.context||this.settingsOpen||this.accountOpen||this.monitorWall?.active)return;
+    if(this.stateTimer||this.disposed||this.backgroundPaused()||!this.snapshot||!this.session?.loggedIn||this.sessionNotice||this.context||this.settingsOpen||this.accountOpen)return;
     this.stateTimer=setTimeout(async()=>{
       this.stateTimer=undefined;
       if(this.backgroundPaused()||this.disposed||this.sessionNotice)return;
       try{
-        if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.monitorWall?.active&&!this.drag.active&&!this.sceneDrag.active&&!this.homeContentLoading&&!this.homeCardsRequest){
+        if(!this.context&&!this.settingsOpen&&!this.accountOpen&&!this.drag.active&&!this.sceneDrag.active&&!this.homeContentLoading&&!this.homeCardsRequest){
           const all=this.visibleStateIds(),count=Math.min(all.length,64);
           this.stateViewport=JSON.stringify(all);
           if(count){
@@ -1019,20 +1010,16 @@ export class App {
   }
 
   private resourcePaused=false;private workPaused=false;private resourceRenderPending=false;private resourceRevisions=new ResourceRevisions();
-  private nativeMonitorBackground?:boolean;
-  private acceptResourceState(state:ResourceState):void{if(!this.resourceRevisions.accept(state))return;this.resourcePaused=!state.visible;this.nativeMonitorBackground=state.monitorBackground;this.syncWindowPolling();}
+  private acceptResourceState(state:ResourceState):void{if(!this.resourceRevisions.accept(state))return;this.resourcePaused=!state.visible;this.syncWindowPolling();}
   private backgroundPaused():boolean{return this.resourcePaused||this.monitorMinimized||document.hidden||this.inBackground;}
-  private monitorBackground():boolean{return monitorInBackground(this.nativeMonitorBackground,this.monitorMinimized,this.inBackground);}
   private idleReported:boolean|undefined;
   private idleHeartbeat?:ReturnType<typeof setTimeout>;
   private publishFrontendIdle():void{
     if(this.disposed)return;
-    const monitorBackground=this.monitorBackground();
-    this.monitorWall?.setPaused(monitorBackground,this.resourcePaused||document.hidden);
     if(!isTauri())return;
     if(this.workPaused)this.cameraPlayer?.backgroundPause();
-    const background=this.monitorWall?.active?monitorBackground:this.backgroundPaused();
-    const idle=background&&![...(this.templateCards?.sessions.values()??[])].some(session=>session.pendingCount)&&!this.homeBusy&&!this.panelLoading&&!this.controlBusy&&!this.pendingDeviceSends&&!this.propertyOps.pendingCount&&!this.homeCardOps.pendingCount&&!this.preferences.pendingCount&&!this.scenes.pending&&!this.cameraPlayer?.blocksSuspension&&!this.monitorWall?.blocksSuspension&&!this.washerCommands.pending&&!this.washerRuntimeCommands.pending&&!this.fridgeCommands.pending&&!this.airerCommands.pending&&!this.dispenserCommands.pending&&!this.dispenserSelfCheck.pending&&!this.dispenserSterilization.pending&&!this.purifierCommands.pending&&!this.purifierOptions.pending&&!this.fryer.pending;
+    const background=this.backgroundPaused();
+    const idle=background&&![...(this.templateCards?.sessions.values()??[])].some(session=>session.pendingCount)&&!this.homeBusy&&!this.panelLoading&&!this.controlBusy&&!this.pendingDeviceSends&&!this.propertyOps.pendingCount&&!this.homeCardOps.pendingCount&&!this.preferences.pendingCount&&!this.scenes.pending&&!this.cameraPlayer?.blocksSuspension&&!this.washerCommands.pending&&!this.washerRuntimeCommands.pending&&!this.fridgeCommands.pending&&!this.airerCommands.pending&&!this.dispenserCommands.pending&&!this.dispenserSelfCheck.pending&&!this.dispenserSterilization.pending&&!this.purifierCommands.pending&&!this.purifierOptions.pending&&!this.fryer.pending;
     if(background||this.idleReported!==idle){this.idleReported=idle;void invoke('desktop_frontend_idle',{idle}).catch(()=>{if(this.idleReported===idle)this.idleReported=undefined;});}
     clearTimeout(this.idleHeartbeat);this.idleHeartbeat=undefined;
     if(background)this.idleHeartbeat=setTimeout(()=>this.publishFrontendIdle(),idle?2500:1000);
@@ -1059,13 +1046,13 @@ export class App {
   private schedulePanelRefresh(resumed=false): void {
     if(this.disposed)return;
     if (this.panelRefreshTimer) clearTimeout(this.panelRefreshTimer);
-    if (this.backgroundPaused() || !this.context || !this.panel || this.sessionNotice || this.settingsOpen || this.accountOpen || this.monitorWall?.active) return;
+    if (this.backgroundPaused() || !this.context || !this.panel || this.sessionNotice || this.settingsOpen || this.accountOpen) return;
     const device=this.currentDevice();
     if(vacuumPageEligible(device,this.panel)||device?.model!==airerModel&&airerPageEligible(device,this.panel))return;
     if(device?.model!==fryerModel&&cookingCategory(this.panel.specType))return;
     const ordinary=!!device&&!dedicatedPage(device.model)&&!washerPageEligible(device,this.panel)&&!cameraPageEligible(device);
     this.panelRefreshTimer = setTimeout(() => {
-      if (this.settingsOpen||this.accountOpen||this.monitorWall?.active||this.editing(this.kitchenCycleView==='runtime')&&!this.observingSterilization()&&!this.observingSelfCheck() || this.washerRuntimeCommands.pending || this.washerRuntimeConfirmation || this.panelLoading || !this.currentDevice()?.online) this.schedulePanelRefresh();
+      if (this.settingsOpen||this.accountOpen||this.editing(this.kitchenCycleView==='runtime')&&!this.observingSterilization()&&!this.observingSelfCheck() || this.washerRuntimeCommands.pending || this.washerRuntimeConfirmation || this.panelLoading || !this.currentDevice()?.online) this.schedulePanelRefresh();
       else void this.readProperties(true,ordinary);
     }, resumed?0:this.curtainMotion.moving||this.observingSelfCheck()||this.observingSterilization()&&this.panel?.dispenser?.status===4?2_000:ordinary?5_000:10_000);
   }
@@ -1153,7 +1140,17 @@ export class App {
     const picker = button(this.currentHome()?.name ?? (this.homesLoading ? '正在加载家庭' : '我的家庭'), 'home-title', () => { this.homeMenuOpen = !this.homeMenuOpen; this.render();if(this.homeMenuOpen)this.root.querySelector<HTMLButtonElement>('.home-menu .chosen,.home-menu button')?.focus({preventScroll:true}); });
     picker.append(officialIcon('home:dropdown'));picker.setAttribute('aria-haspopup','menu'); picker.setAttribute('aria-expanded', String(this.homeMenuOpen));if(this.homeMenuOpen)picker.setAttribute('aria-controls','home-switcher-menu');
     for(const [trigger,selector]of [[picker,'.home-menu'],[account,'.account-menu']]as const)trigger.addEventListener('keydown',event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();if(trigger.getAttribute('aria-expanded')!=='true')trigger.click();this.root.querySelector<HTMLButtonElement>(`${selector} .chosen,${selector} button`)?.focus({preventScroll:true});}});
-    top.append(picker,account);main.append(top);
+    // The wall lives in its own window, so this is the shortest way back to it
+    // from the household page without leaving the room.
+    const monitorEntry = button('', 'home-monitor', () => { void this.beginMonitor(); });
+    monitorEntry.append(officialIcon('grid'));
+    monitorEntry.setAttribute('aria-label','打开监控窗口');
+    monitorEntry.setAttribute('aria-description',this.monitorRunning?'切换到已打开的监控窗口':'在独立窗口中查看多路监控画面');
+    monitorEntry.classList.toggle('is-open',this.monitorRunning);
+    monitorEntry.hidden=!this.session?.loggedIn;
+    const actions = element('div', 'home-actions');
+    actions.append(monitorEntry,account);
+    top.append(picker,actions);main.append(top);
     if(this.accountMenuOpen)main.append(dropdownMenu({label:'账号菜单',className:'account-menu',id:'account-actions-menu',items:[{value:'settings',label:'设置',className:'account-menu-item',focusKey:'account-menu-settings'},{value:'profile',label:'个人信息',className:'account-menu-item',focusKey:'account-menu-profile'}],choose:value=>{this.accountMenuOpen=false;if(value==='settings'){this.settingsView=createSettingsViewState();this.monitorSettingsReturn=undefined;this.settingsOpen=true;}else this.accountOpen=true;this.render();},dismiss:()=>{this.accountMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-account')?.focus({preventScroll:true});}}));
     if(this.homeMenuOpen)main.append(dropdownMenu({label:'切换家庭',className:'home-menu',id:'home-switcher-menu',selection:true,items:this.homes.map(home=>({value:home.id,label:`${home.name}${home.shared?' · 共享':''}`,selected:home.id===this.selectedHomeId,className:'home-choice',focusKey:`home-choice-${home.id}`})),choose:value=>{this.homeMenuOpen=false;void this.selectHome(value,true);},dismiss:()=>{this.homeMenuOpen=false;this.render();this.root.querySelector<HTMLButtonElement>('.home-title')?.focus({preventScroll:true});}}));
     const rooms = element('nav', 'room-tabs'); rooms.setAttribute('aria-label', '房间');
@@ -1208,7 +1205,7 @@ export class App {
     this.scenePicker?.close();this.scenePicker=undefined;this.sceneDrag.cancel();
     this.scenes.reset();this.scenesView.dispose();
     this.devicePreviewCache.clear();
-    this.monitorWall?.close();this.monitorRunning=false;++this.monitorStartEpoch;this.monitorExitLatch=false;
+    if(this.monitorRunning){this.monitorRunning=false;void api.closeMonitorWindow().catch(()=>{});}++this.monitorStartEpoch;
     this.propertyOps.reset();this.propertyContexts.clear();this.deviceSends.clear();this.confirmedPanels.clear();this.confirmedPanelVersions.clear();this.recentPanel.values.clear();for(const motion of this.curtainMotions.values())motion.reset();this.curtainMotions.clear();this.curtainMotion.reset();this.homeCardsPropertyReadVersion=0;this.operationNoticeRevision=0;
     this.homeCards=undefined;this.homeCardsRequest=undefined;this.homeCardOps.reset();this.homeCardsReadVersion=0;
     this.arrangement=undefined;document.body.classList.remove('home-is-arranging');
@@ -1245,28 +1242,36 @@ export class App {
     if(changed){sizeDeviceGrid(grid,this.arrangement?.order,true);this.scheduleCardPresentations();}
     return true;
   }
+  /** The wall runs in its own window so this page stays usable while it is open. */
   private async beginMonitor(allHomes=this.preferences.view?.monitorAllHomes??false):Promise<void>{
     const epoch=++this.monitorStartEpoch;
-    if(allHomes){this.monitorCatalog.setAccount(this.application.data?.scope??null);await this.monitorCatalog.load();if(epoch!==this.monitorStartEpoch)return;if(!this.monitorCatalog.data||!selectedMonitorMembers(this.monitorCatalog.data).length)return;}
-    else if(!this.snapshot?.devices.some(d=>monitorEligible(d)&&!this.preferences.view?.monitor?.excludedDeviceIds.includes(d.did)))return;
+    if(this.monitorOpening)return;
+    if(allHomes){this.monitorCatalog.setAccount(this.application.data?.scope??null);await this.monitorCatalog.load();if(epoch!==this.monitorStartEpoch)return;if(!this.monitorCatalog.data)return;}
+    else if(!this.snapshot)return;
     if(!this.session?.loggedIn||epoch!==this.monitorStartEpoch)return;
-    try{this.monitorModule??=await import('./ui/monitor-wall');}catch{if(epoch===this.monitorStartEpoch){this.uiNotice={tone:'error',title:'监控暂时无法加载，请重试。'};this.render();}return;}
-    if(this.disposed||!this.session?.loggedIn||epoch!==this.monitorStartEpoch)return;
-    this.monitorWall??=new this.monitorModule.MonitorWall(()=>this.exitMonitor(),error=>this.handleSessionError(normalizeError(error)));
-    this.monitorWall.setPaused(this.monitorBackground(),this.resourcePaused||document.hidden);
-    this.suppressStartupMonitor=false;this.monitorExitLatch=false;this.monitorAllActive=allHomes;this.monitorRunning=true;
+    this.monitorOpening=true;
+    try{await api.openMonitorWindow();}
+    catch(error){if(epoch===this.monitorStartEpoch){const failure=normalizeError(error);this.uiNotice={tone:'error',title:failure.message};this.render();}return;}
+    finally{this.monitorOpening=false;}
+    if(this.disposed||epoch!==this.monitorStartEpoch)return;
+    this.monitorRunning=true;
     if(this.settingsOpen){captureSettingsView(this.root,this.settingsView);this.monitorSettingsReturn=this.settingsView;}else this.monitorSettingsReturn=undefined;
     this.settingsOpen=false;this.clearPanel();this.render();
   }
   private changePreferences(change:PreferenceChange):void{
     if(change.operation==='setMonitorEnabled'){
-      if(change.value)void this.beginMonitor();else{++this.monitorStartEpoch;this.monitorRunning=false;this.monitorExitLatch=true;this.monitorWall?.close();}
-      this.render();return;
+      if(change.value)void this.beginMonitor();else this.exitMonitor();this.render();return;
     }
     if(change.operation==='setMonitorAllHomes'){++this.monitorStartEpoch;if(change.value)this.monitorCatalog.data=undefined;}
     this.preferencesError=undefined;this.deviceMenu=undefined;this.preferences.change(change);
   }
-  private exitMonitor():void {++this.monitorStartEpoch;this.monitorRunning=false;void setNativeFullscreen(false);this.monitorExitLatch=true;this.monitorWall?.close();if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});this.settingsView=this.monitorSettingsReturn??createSettingsViewState('monitor');this.monitorSettingsReturn=undefined;this.settingsOpen=true;void this.loadPreferences();void this.monitorCatalog.load();this.render();}
+  private exitMonitor():void {
+    ++this.monitorStartEpoch;if(!this.monitorRunning)return;
+    this.monitorRunning=false;
+    void api.closeMonitorWindow().catch(()=>{});
+    this.settingsView=this.monitorSettingsReturn??createSettingsViewState('monitor');this.monitorSettingsReturn=undefined;this.settingsOpen=!this.context;
+    this.render();
+  }
   private beginArrangement(id:string,sceneId?:string,pointerDrag=false):boolean{
     const view=this.preferences.view,snapshot=this.snapshot;
     if(!view||!snapshot||view.dragLocked||this.preferences.pendingCount||this.context||this.settingsOpen||this.sceneDrag.active)return false;
@@ -1672,7 +1677,7 @@ export class App {
     if(cached&&Date.now()-cached.at<300000){this.panel=this.projectPanel(cached.panel,-1);this.linkedPanels.set(context.did,this.panel);this.panelIsCached=true;this.panelCachedAt=cached.cachedAt;this.panelHasCachedState=cached.hasCachedState;this.washerConfig=cached.washerConfig;}
     if(!presentationReady(device,this.panel))this.deviceOpening.begin();this.render();
     const freshRequest=this.transport.devicePanel(context);
-    if(device.model===routerModel&&device.online){this.router.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.router.load(context);}
+    if(device.online&&routerPageEligible(device,this.panel)){this.router.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.router.load(context);}
     if(speakerMetadataSupported(device.model)&&device.online){this.speaker.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.speaker.read();}
     if(device.model===bathHeaterModel){this.bathHeater.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.bathHeater.read();}
     if(device.model===fryerModel){this.fryer.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.fryer.read();}
@@ -1971,6 +1976,8 @@ export class App {
       if(simpleLivingDetail(appliance)&&panel)
         return this.withUiResourceMetadata(livingDetailPage({device:washer,panel,category:appliance,back,
           artwork:()=>this.deviceArtwork(washer,'',3,true),control:node=>this.control(node,washer)}));
+      if(appliance==='scale'&&panel)
+        return this.withUiResourceMetadata(scalePage({device:washer,panel,back}));
       if(appliance==='curtain'&&panel){
         const content=this.renderCurtainPage(washer);
         if(!content.querySelector('.native-card'))return this.withUiResourceMetadata(deviceUnavailablePage(washer,back));

@@ -12,6 +12,7 @@ import {televisionPageEligible} from './television';
 import {applianceDetailCategory,simpleLivingDetail,specializedKitchenDetail} from './appliance-details';
 import {audioDetailEligible} from './speaker';
 import {environmentCategory} from './environment-controls';
+import {routerPageEligible} from './router';
 
 export const PRESENTATION_VERSION=4;
 const dedicated:Record<string,string>={
@@ -35,6 +36,10 @@ export function presentationReady(device:Device|undefined,panel:DevicePanel|unde
  if(panel.unsupportedReason)return false;
  if(dedicatedPage(device.model)==='purifier')return !!panel.purifier;
  const appliance=applianceDetailCategory(device,panel);
+ // A router reports its network state through its own read-only gateway, and a
+ // scale publishes whatever the model measures, so both are ready once the
+ // descriptor arrives even without a readable property.
+ if(routerPageEligible(device,panel)||appliance==='scale')return true;
  if(['card-switch','water-purifier','fridge','curtain'].includes(appliance??'')||simpleLivingDetail(appliance))return true;
  if(dedicatedPage(device.model)==='dispenser'||audioDetailEligible(device,panel))return true;
  if(environmentCategory(device,panel))return true;

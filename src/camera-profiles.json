@@ -2438,7 +2438,24 @@
           "value": 1
         }
       ],
-      "minimumFirmware": null
+      "minimumFirmware": null,
+      "lenses": [
+        {
+          "id": 0,
+          "label": "云台镜头",
+          "ptz": true,
+          "qualityField": "videoquality",
+          "defaultQuality": 1
+        },
+        {
+          "id": 10,
+          "label": "固定镜头",
+          "ptz": false,
+          "qualityField": "videoquality2",
+          "defaultQuality": 1
+        }
+      ],
+      "lensSource": "sd profile channels [0,10] for isa.camera.hlmax; live stream carries the fixed lens on the second quality field"
     },
     {
       "models": [

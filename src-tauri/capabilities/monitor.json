@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "monitor",
+  "description": "Standalone camera wall window. It keeps the 16:9 surface, its own fullscreen state and the shared camera detail.",
+  "windows": ["monitor"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:webview:allow-set-webview-focus"
+  ]
+}

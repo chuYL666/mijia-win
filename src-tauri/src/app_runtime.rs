@@ -62,10 +62,13 @@ impl Runtime {
                         let _ = handle.emit("desktop-native-state", &state);
                         previous = state;
                     }
-                    let awake = fullscreen
-                        && visible
-                        && !minimized
-                        && rt.monitor.load(Ordering::Acquire)
+                    let wall = handle
+                        .get_webview_window(crate::monitor_host::LABEL)
+                        .is_some_and(|w| {
+                            w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                        });
+                    let awake = (wall
+                        || fullscreen && visible && !minimized && rt.monitor.load(Ordering::Acquire))
                         && rt.settings.get().keep_awake
                         && desktop_unlocked();
                     let mut power = rt.power.lock().unwrap();
@@ -156,6 +159,12 @@ impl Runtime {
         });
     }
     pub fn event(window: &tauri::Window, event: &tauri::WindowEvent) {
+        if window.label() == crate::monitor_host::LABEL {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                crate::monitor_host::closed(window.app_handle());
+            }
+            return;
+        }
         if window.label() != "main" {
             return;
         }
@@ -200,7 +209,7 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     };
     let open = MenuItem::with_id(app, "open", "打开软件", true, None::<&str>)?;
-    let monitor = MenuItem::with_id(app, "monitor", "进入全屏监控", true, None::<&str>)?;
+    let monitor = MenuItem::with_id(app, "monitor", "打开监控窗口", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &monitor, &settings, &exit])?;

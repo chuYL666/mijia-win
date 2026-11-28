@@ -59,6 +59,8 @@ pub mod models;
 pub mod monitor;
 pub mod monitor_catalog;
 #[cfg(feature = "desktop")]
+mod monitor_host;
+#[cfg(feature = "desktop")]
 mod monitor_window;
 pub mod order;
 mod platform_paths;
@@ -461,17 +463,17 @@ mod desktop {
         state.monitor_detail_close(target, lease_id).await
     }
     #[tauri::command]
-    async fn monitor_window(window: tauri::WebviewWindow, enabled: bool) -> Result<()> {
-        window
-            .state::<crate::app_runtime::Runtime>()
-            .monitor
-            .store(enabled, std::sync::atomic::Ordering::Release);
-        window
-            .state::<std::sync::Arc<crate::resources::Resources>>()
-            .wake_hint();
-        crate::monitor_window::set(&window, enabled)
-            .await
-            .map_err(|_| crate::error::AppError::invalid("无法调整监控窗口比例。"))
+    async fn open_monitor_window(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<()> {
+        crate::monitor_host::open(&app, &window).await
+    }
+    #[tauri::command]
+    async fn close_monitor_window(app: tauri::AppHandle) -> Result<()> {
+        crate::monitor_host::close(&app);
+        Ok(())
+    }
+    #[tauri::command]
+    async fn monitor_window_home(state: tauri::State<'_, AppState>) -> Result<Option<String>> {
+        state.monitor_window_home().await
     }
     #[tauri::command]
     async fn monitor_catalog(state:tauri::State<'_,AppState>,force:bool)->Result<crate::monitor_catalog::View>{Box::pin(state.monitor_catalog_view(force)).await}
@@ -1429,7 +1431,9 @@ mod desktop {
                 choose_media_storage,
                 reset_media_storage,
                 open_media_storage,
-                monitor_window,
+                open_monitor_window,
+                close_monitor_window,
+                monitor_window_home,
                 monitor_detail_open,
                 monitor_detail_command,
                 monitor_detail_microphone,

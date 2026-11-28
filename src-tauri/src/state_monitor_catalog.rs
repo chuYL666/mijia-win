@@ -13,6 +13,14 @@ impl AppState {
             PreferenceStore::scope(&cloud.credentials.user_id, &cloud.credentials.region),
         ))
     }
+    /// A standalone wall follows the household the main window currently shows.
+    pub async fn monitor_window_home(&self) -> Result<Option<String>> {
+        let inner = self.inner.lock().await;
+        if !inner.authenticated() {
+            return Err(AppError::auth());
+        }
+        Ok(inner.selected.clone())
+    }
     pub async fn monitor_catalog_view(&self, force: bool) -> Result<View> {
         let (cloud, generation, scope) = self.monitor_account().await?;
         let epoch = self.inner.lock().await.auth_epoch.clone();

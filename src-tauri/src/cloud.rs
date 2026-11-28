@@ -159,9 +159,17 @@ impl Cloud {
         self.request_method(Method::GET, path, data, None).await
     }
 
-    pub async fn request_router_read(&self, path: &str, data: Value) -> Result<Value> {
+    pub async fn request_router_read(
+        &self,
+        path: &str,
+        data: Value,
+        model: &str,
+    ) -> Result<Value> {
         if !crate::router::is_read_path(path) {
             return Err(AppError::invalid("不支持的路由器读取接口。"));
+        }
+        if !crate::router::is_router_model(model) {
+            return Err(AppError::invalid("此设备不是路由器型号。"));
         }
         let expected = if path == crate::router::INIT {
             "POST"
@@ -171,7 +179,7 @@ impl Cloud {
         if data["method"] != expected {
             return Err(AppError::invalid("路由器只读请求的方法无效。"));
         }
-        self.request_method(Method::POST, path, data, Some(crate::router::MODEL))
+        self.request_method(Method::POST, path, data, Some(model))
             .await
     }
 
@@ -1101,14 +1109,36 @@ impl Cloud {
             for batch in batches {
                 rows.extend(self.read(batch).await?);
             }
+            rows.extend(self.read_scale_payload(panel).await);
             return Ok(rows);
         }
-        self.read_source(
-            crate::spec::read_params(panel),
-            2,
-            panel_read_batch_size(&panel.model),
-        )
-        .await
+        let params = crate::spec::read_params(panel);
+        let mut rows = if params.is_empty() {
+            Vec::new()
+        } else {
+            self.read_source(params, 2, panel_read_batch_size(&panel.model))
+                .await?
+        };
+        rows.extend(self.read_scale_payload(panel).await);
+        Ok(rows)
+    }
+    /// Body scales publish a measurement as a BLE payload string whose
+    /// descriptor is not readable, so the generic read never asks for it. Ask
+    /// for each payload field on its own and keep whatever the device answers;
+    /// a refusal must not fail the whole panel.
+    async fn read_scale_payload(&self, panel: &DevicePanel) -> Vec<Value> {
+        let mut rows = Vec::new();
+        for (siid, piid) in scale_payload_properties(panel) {
+            if let Ok(values) = self
+                .read(vec![
+                    json!({"did":panel.control_did(),"siid":siid,"piid":piid}),
+                ])
+                .await
+            {
+                rows.extend(values);
+            }
+        }
+        rows
     }
     pub async fn read_panel_property(
         &self,
@@ -1497,6 +1527,34 @@ fn outlet_read_batches(panel: &DevicePanel) -> Option<Vec<Vec<Value>>> {
     Some(batches)
 }
 
+fn is_water_purifier(model: &str) -> bool {
+    // Model types are `vendor.waterpuri.<product>`; the family is stable even
+    // when a product is newer than anything the profile table knows.
+    model.split('.').nth(1) == Some("waterpuri")
+}
+
+/// Fields a body scale reports as opaque payloads instead of readable values.
+fn scale_payload_properties(panel: &DevicePanel) -> Vec<(u32, u32)> {
+    if panel.model.split('.').nth(1) != Some("scale") {
+        return Vec::new();
+    }
+    const PAYLOAD: [&str; 6] = [
+        "weight-data",
+        "body-composition",
+        "real-weight",
+        "status",
+        "battery",
+        "user-weight",
+    ];
+    panel
+        .services
+        .iter()
+        .flat_map(|service| &service.properties)
+        .filter(|property| PAYLOAD.contains(&property.name.as_str()))
+        .map(|property| (property.siid, property.piid))
+        .collect()
+}
+
 fn panel_read_batch_size(model: &str) -> usize {
     // Real datasource=2 comparisons: 30/39 fail, partitions of ten return all
     // 30 washer properties and the four auxiliary controls. This is a verified
@@ -1504,6 +1562,11 @@ fn panel_read_batch_size(model: &str) -> usize {
     // lx32: an independent 31-property read failed 27; ten-item partitions
     // returned 30/31 live (only the serial number still failed).
     if model == crate::washer::MODEL || model == crate::purifier::MODEL {
+        10
+    } else if is_water_purifier(model) {
+        // lx20/lx41 expose ~24-40 properties across six services. A single
+        // 90-wide read is rejected per property, which used to make the whole
+        // panel fail and the purifier page show no readings at all.
         10
     } else if model == crate::airer::MODEL {
         // Exact hyd.1s comparison: 23 at once left only four information
@@ -1930,8 +1993,13 @@ mod tests {
             [10, 10, 6]
         );
         assert_eq!(batches.concat(), params);
-        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx33"), 90);
-        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx32.extra"), 90);
+        // Every water purifier family member reads in tens: a 24-40 property
+        // single read is rejected per property on lx20/lx41.
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx20"), 10);
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx41"), 10);
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx33"), 10);
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx32.extra"), 10);
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri"), 90);
     }
     #[test]
     fn outlet_power_isolated_for_all_pinned_models_and_physical_channels() {

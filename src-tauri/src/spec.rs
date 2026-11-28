@@ -493,7 +493,17 @@ fn apply_selected_reads(panel: &mut DevicePanel, rows: &[Value], target: Option<
         if target.is_some_and(|(siid, piid)| property.siid != siid || property.piid != piid) {
             continue;
         }
-        if !property.access.iter().any(|a| a == "read") {
+        let matches_row = |rows: &[Value]| {
+            rows.iter().any(|row| {
+                crate::models::id(&row["did"]) == route_did
+                    && row["siid"] == property.siid
+                    && row["piid"] == property.piid
+            })
+        };
+        // A body scale publishes its measurement as a payload field it never
+        // marks readable. The reader asked for those fields explicitly, so a
+        // returned row outranks the missing access flag.
+        if !property.access.iter().any(|a| a == "read") && !matches_row(rows) {
             continue;
         }
         property.value = None;

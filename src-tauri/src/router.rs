@@ -7,6 +7,17 @@ use crate::{
 use serde::Serialize;
 use serde_json::{json, Value};
 pub const MODEL: &str = "xiaomi.router.rn02";
+/// Every Mi Home router publishes the same read-only status endpoints, so the
+/// variant after `router.` does not decide support. The response still has to
+/// carry the account's own gateway id before any value reaches the UI.
+pub fn is_router_model(model: &str) -> bool {
+    let mut parts = model.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(vendor), Some("router"), Some(variant), None)
+            if !vendor.is_empty() && !variant.is_empty()
+    )
+}
 pub const INIT: &str = "/appgateway/third/miwifi/app/r/api/xqsystem/init_info";
 pub const CLIENTS: &str = "/appgateway/third/miwifi/app/s/api/device_list";
 pub const ROUTERS: &str = "/appgateway/third/miwifi/app/s/admin/deviceList";
@@ -17,10 +28,10 @@ pub(crate) fn is_gateway_path(path: &str) -> bool {
     is_read_path(path)
 }
 pub fn gateway_id(device: &Device) -> Result<&str> {
-    if device.model != MODEL || device.split_route.is_some() {
+    if !is_router_model(&device.model) || device.split_route.is_some() {
         return Err(AppError::new(
             "unsupported",
-            "此型号尚未核实路由器专用接口。",
+            "此设备不是路由器型号。",
             false,
         ));
     }
@@ -89,9 +100,9 @@ pub async fn load(cloud: &Cloud, device: &Device) -> Result<RouterReport> {
         return Err(AppError::new("offline", "路由器已离线。", false));
     }
     let (init,routers,traffic)=tokio::join!(
-  cloud.request_router_read(INIT,json!({"method":"POST","params":{"deviceId":id}})),
-  cloud.request_router_read(ROUTERS,json!({"method":"GET","params":{"deviceId":id}})),
-  cloud.request_router_read(CLIENTS,json!({"method":"GET","params":{"deviceId":id,"routerID":id,"locale":"zh_CN","v":"2","refresh":"1"}}))
+  cloud.request_router_read(INIT,json!({"method":"POST","params":{"deviceId":id}}),&device.model),
+  cloud.request_router_read(ROUTERS,json!({"method":"GET","params":{"deviceId":id}}),&device.model),
+  cloud.request_router_read(CLIENTS,json!({"method":"GET","params":{"deviceId":id,"routerID":id,"locale":"zh_CN","v":"2","refresh":"1"}}),&device.model)
  );
     // This status endpoint supplies WAN totals. Per-client details are neither
     // decoded nor returned to the UI, and no Wi-Fi/password/tool requests run.
@@ -224,6 +235,26 @@ mod tests {
         assert!(!serde_json::to_string(&d)
             .unwrap()
             .contains("private-gateway"));
+    }
+
+    #[test]
+    fn any_router_variant_uses_the_same_read_only_status_endpoints() {
+        for model in ["xiaomi.router.r3p", "xiaomi.router.ra74", "redmi.router.ax5"] {
+            assert!(is_router_model(model));
+        }
+        for model in [
+            "xiaomi.router",
+            "xiaomi.router.r3p.extra",
+            "xiaomi.waterpuri.lx5",
+            "",
+        ] {
+            assert!(!is_router_model(model));
+        }
+        let mut d = device();
+        d.model = "xiaomi.router.r3p".into();
+        assert_eq!(gateway_id(&d).unwrap(), "fixture");
+        d.model = "xiaomi.waterpuri.lx5".into();
+        assert!(gateway_id(&d).is_err());
     }
 
 }

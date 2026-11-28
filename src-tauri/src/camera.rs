@@ -641,12 +641,17 @@ impl Sessions {
                 let streaming_result = (|| -> Result<()> {
                     tx.try_send(Event::state("waiting-frame"))
                         .map_err(|_| AppError::stale())?;
-                    let dual = !profiles::lenses(&config.model).is_empty();
+                    let mut dual = !profiles::lenses(&config.model).is_empty();
                     let mut streams = std::collections::BTreeMap::new();
                     streams.insert(0u8, LensStream::new());
                     for lens in profiles::lenses(&config.model) {
                         streams.entry(lens.id).or_insert_with(LensStream::new);
                     }
+                    // The frontend is told about a lens once its own picture is
+                    // really decodable, so a stale flag field cannot add a tile.
+                    let mut announced: std::collections::BTreeSet<u8> =
+                        profiles::lenses(&config.model).iter().map(|l| l.id).collect();
+                    announced.insert(0);
                     let mut was_recording = false;
                     let mut was_talking = false;
                     let mut rate_at = Instant::now();
@@ -772,6 +777,9 @@ impl Sessions {
                         let Some(lens_id) = controls.video_lens(flags) else {
                             continue;
                         };
+                        if lens_id != 0 {
+                            dual = true;
+                        }
                         let stream = streams.entry(lens_id).or_insert_with(LensStream::new);
                         let quality = controls.current_quality();
                         if stream.quality != quality {
@@ -835,6 +843,14 @@ impl Sessions {
                             timestamp: Some(timestamp),
                             ..Event::state("media")
                         };
+                        if keyframe && lens_id != 0 && announced.insert(lens_id) {
+                            let _ = tx.try_send(Event {
+                                lens_id: Some(lens_id),
+                                media_generation: controls.stream_revision(),
+                                stream_revision: stream.revision,
+                                ..Event::state("lens-available")
+                            });
+                        }
                         match tx.try_send_video(event, controls.playback_active()) {
                             Ok(()) => {}
                             Err(queue::SendError::PlaybackLimited) => {

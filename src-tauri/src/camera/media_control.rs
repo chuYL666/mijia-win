@@ -258,6 +258,8 @@ struct PendingListen {
 }
 const INDEX: u32 = 0x60000000;
 const LIVE_FRAME: u32 = 0xffffffff;
+/// Dual cameras publish their fixed picture on the second lens service channel.
+pub const SECOND_LENS: u8 = 10;
 pub struct Control {
     requests: Receiver<Request>,
     pending: Option<Pending>,
@@ -368,11 +370,14 @@ impl Control {
         if let Some(lens) = self.playback_lens {
             return Some(lens);
         }
+        let lens = ((flags >> 21) & 63) as u8;
         let lenses = super::profiles::lenses(&self.model);
         if lenses.is_empty() {
-            return Some(0);
+            // The per-lens channel is carried by the stream itself, so an
+            // unregistered dual model still separates its two pictures.
+            // Unknown flag fields stay on the shared primary lane.
+            return Some(if matches!(lens, 0 | SECOND_LENS) { lens } else { 0 });
         }
-        let lens = ((flags >> 21) & 63) as u8;
         lenses.iter().any(|l| l.id == lens).then_some(lens)
     }
     #[cfg(test)]
@@ -1641,6 +1646,17 @@ mod tests {
             serde_json::json!({"kind":"indexChannel","channel":10})
         )
         .is_err());
+    }
+    #[test]
+    fn an_unregistered_dual_model_still_separates_both_lens_channels() {
+        let (_tx, rx) = std::sync::mpsc::sync_channel(1);
+        let mut c = Control::new(rx, "fixture.camera.undeclared".into());
+        assert_eq!(c.video_lens(0), Some(0));
+        assert_eq!(c.video_lens((super::SECOND_LENS as u32) << 21), Some(super::SECOND_LENS));
+        // An unknown flag field stays on the shared primary lane.
+        assert_eq!(c.video_lens(3 << 21), Some(0));
+        c.playback_lens = Some(super::SECOND_LENS);
+        assert_eq!(c.video_lens(0), Some(super::SECOND_LENS));
     }
     #[test]
     fn dual_camera_reads_second_lens_after_first_lens_reports_unavailable() {
