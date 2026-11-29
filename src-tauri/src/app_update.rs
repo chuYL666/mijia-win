@@ -24,6 +24,8 @@ pub struct Status {
     pub state: &'static str,
     pub current_version: String,
     pub latest_version: Option<String>,
+    /// 没有签名更新包时给出的官方下载地址，仍然只指向固定仓库。
+    pub download_url: Option<String>,
     pub notes: Option<String>,
     pub checked_at: Option<String>,
     pub downloaded_bytes: u64,
@@ -37,6 +39,15 @@ pub struct Status {
 struct Ready {
     update: Update,
     bytes: Vec<u8>,
+}
+/// 新版本要么带签名清单可应用内更新，要么只提供官方下载包。
+enum Discovery {
+    Signed(Update),
+    Release {
+        version: String,
+        notes: Option<String>,
+        url: String,
+    },
 }
 pub struct Updates {
     status: Mutex<Status>,
@@ -93,6 +104,8 @@ struct Release {
     tag_name: String,
     draft: bool,
     prerelease: bool,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 #[derive(Deserialize)]
@@ -153,6 +166,7 @@ impl Updates {
             state: "idle",
             current_version: env!("CARGO_PKG_VERSION").into(),
             latest_version: None,
+            download_url: None,
             notes: None,
             checked_at: None,
             downloaded_bytes: 0,
@@ -199,7 +213,7 @@ impl Updates {
             s.message = error.message.clone();
         });
     }
-    async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Update>> {
+    async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
@@ -213,6 +227,7 @@ impl Updates {
         }
         self.change(app, |s| {
             s.latest_version = Some(remote.to_string());
+            s.download_url = None;
         });
         if remote <= local {
             return Ok(None);
@@ -221,11 +236,31 @@ impl Updates {
         if release.tag_name != tag {
             return Err(issue("更新标签与版本号不一致。"));
         }
-        let metadata = release
+        if let Some(update) = self.signed_update(app, &release, &remote).await? {
+            return Ok(Some(Discovery::Signed(update)));
+        }
+        // 发布里没有签名清单时，仍然提示有新版本，并给出固定仓库的下载地址。
+        let url = self.release_download(&release, &remote)?;
+        Ok(Some(Discovery::Release {
+            version: remote.to_string(),
+            notes: release.body.clone(),
+            url,
+        }))
+    }
+    async fn signed_update(
+        &self,
+        app: &tauri::AppHandle,
+        release: &Release,
+        remote: &semver::Version,
+    ) -> Result<Option<Update>> {
+        let tag = format!("v{remote}");
+        let Some(metadata) = release
             .assets
             .iter()
             .find(|a| a.name == "latest.json" && a.size <= 1024 * 1024)
-            .ok_or_else(|| issue("发现新版本，但尚未提供签名更新包，请稍后再试。"))?;
+        else {
+            return Ok(None);
+        };
         let manifest_url =
             url::Url::parse(&metadata.browser_download_url).map_err(|_| issue("更新地址无效。"))?;
         if !release_asset(&manifest_url, &tag, "latest.json") {
@@ -267,6 +302,31 @@ impl Updates {
         }
         Ok(Some(update))
     }
+    /// 便携包与安装包的发布命名可能变化，只接受同一发布下、体积合规的附件。
+    fn release_download(&self, release: &Release, remote: &semver::Version) -> Result<String> {
+        let tag = format!("v{remote}");
+        let suffix = if self.status().package_kind == "portable" {
+            "portable.zip"
+        } else {
+            "setup.exe"
+        };
+        for asset in &release.assets {
+            if asset.name.len() > 200
+                || asset.size == 0
+                || asset.size > MAX_PACKAGE
+                || !asset.name.ends_with(suffix)
+            {
+                continue;
+            }
+            let Ok(url) = url::Url::parse(&asset.browser_download_url) else {
+                continue;
+            };
+            if release_asset(&url, &tag, &asset.name) {
+                return Ok(url.to_string());
+            }
+        }
+        Err(issue("发现新版本，但发布中没有可下载的安装包。"))
+    }
     pub async fn check(&self, app: &tauri::AppHandle) -> Result<Status> {
         let Ok(_guard) = self.operation.try_lock() else {
             return Ok(self.status());
@@ -287,29 +347,50 @@ impl Updates {
             s.notes = None;
         });
         *self.candidate.lock().unwrap() = None;
-        match self.discover(app).await {
-            Ok(update) => {
-                self.change(app, |s| {
-                    s.checked_at = Some(chrono::Utc::now().to_rfc3339());
-                    if let Some(u) = &update {
-                        s.state = "available";
-                        s.can_download = true;
-                        s.notes = u.body.clone().map(|v| v.chars().take(16000).collect());
-                        s.message = format!("发现新版本 {}", u.version);
-                    } else {
-                        s.state = "current";
-                        s.notes = None;
-                        s.message = "当前已是最新版本".into();
-                    }
-                });
-                *self.candidate.lock().unwrap() = update;
-                Ok(self.status())
-            }
+        let found = match self.discover(app).await {
+            Ok(found) => found,
             Err(error) => {
                 self.failed(app, &error);
-                Err(error)
+                return Err(error);
             }
-        }
+        };
+        self.change(app, |s| {
+            s.checked_at = Some(chrono::Utc::now().to_rfc3339());
+            s.download_url = None;
+            match &found {
+                Some(Discovery::Signed(update)) => {
+                    s.state = "available";
+                    s.can_download = true;
+                    s.notes = update.body.clone().map(|v| v.chars().take(16000).collect());
+                    s.message = format!("发现新版本 {}", update.version);
+                }
+                Some(Discovery::Release {
+                    version,
+                    notes,
+                    url,
+                }) => {
+                    s.state = "available";
+                    s.can_download = false;
+                    s.can_install = false;
+                    s.download_url = Some(url.clone());
+                    s.notes = notes
+                        .clone()
+                        .map(|v| v.chars().take(16000).collect::<String>());
+                    s.message = format!("发现新版本 {version}，可前往下载页更新");
+                }
+                None => {
+                    s.state = "current";
+                    s.notes = None;
+                    s.message = "当前已是最新版本".into();
+                }
+            }
+        });
+        let candidate = match found {
+            Some(Discovery::Signed(update)) => Some(update),
+            _ => None,
+        };
+        *self.candidate.lock().unwrap() = candidate;
+        Ok(self.status())
     }
     pub async fn download(&self, app: &tauri::AppHandle) -> Result<Status> {
         let Ok(_guard) = self.operation.try_lock() else {
@@ -442,4 +523,23 @@ pub async fn start_app_update(app: tauri::AppHandle) -> Result<Status> {
         Runtime::quit_for_update(&app);
     }
     Ok(status)
+}
+
+/// 只接受本仓库发布附件下的下载地址，避免把任意链接交给浏览器。
+#[tauri::command]
+pub fn open_app_download(url: String) -> Result<()> {
+    let parsed = url::Url::parse(&url).map_err(|_| issue("下载地址无效。"))?;
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("github.com")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed
+            .path()
+            .starts_with(&format!("/{REPOSITORY}/releases/download/"))
+    {
+        return Err(issue("下载地址无效。"));
+    }
+    crate::platform_paths::open_browser(&url).map_err(|_| issue("无法打开下载页。"))
 }

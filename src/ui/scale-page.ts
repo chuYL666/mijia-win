@@ -3,6 +3,11 @@ import {detailServices} from '../appliance-details';
 import {numericValue} from '../panel-layout';
 import {element,button} from './dom';
 import {missingReadingText} from '../logic';
+import {
+ familyLabel,payloadMeasurements,scaleCapabilities,scaleMembers,
+ type ScaleCapability,type ScaleMeasurement,type ScaleMember,
+} from './scale-model';
+import {claimKey,loadClaims,saveClaim} from './scale-claims';
 
 interface ScaleReading { label:string; text:string; unit:string; }
 
@@ -97,6 +102,8 @@ export function payloadReadings(text:string|undefined,into:Map<string,ScaleReadi
  if(/^-?[\d.]+$/.test(raw))addReading('weight',Number(raw),into);
 }
 
+const payloadProperties=new Set(['weight-data','body-composition','report-offline-data']);
+
 export function scaleReadings(panel:DevicePanel|undefined):ScaleReading[]{
  const found=new Map<string,ScaleReading>();
  const payload=new Map<string,ScaleReading>();
@@ -106,7 +113,7 @@ export function scaleReadings(panel:DevicePanel|undefined):ScaleReading[]{
    if(property.unsupportedReason)continue;
    const name=property.name;
    if(name.includes('battery')||name.startsWith('user-'))continue;
-   if(name==='weight-data'||name==='body-composition'||name==='report-offline-data'){
+   if(payloadProperties.has(name)){
     const text=typeof property.value==='string'?property.value:undefined;
     payloadReadings(text,payload);
     continue;
@@ -142,6 +149,18 @@ export function recordReadings(records:ScaleRecord[]):{readings:ScaleReading[];l
  const previous=records[1];
  const delta=previous&&Number.isFinite(previous.weight)?Math.round((latest.weight-previous.weight)*10)/10:undefined;
  return {readings:list.slice(0,6),latest,delta};
+}
+
+/** 设备负载里的原始称重，用来生成待认领记录。 */
+export function panelMeasurements(panel:DevicePanel|undefined):ScaleMeasurement[]{
+ const into=new Map<string,ScaleMeasurement>();
+ for(const service of detailServices(panel)){
+  for(const property of service.properties){
+   if(typeof property.value!=='string'||!payloadProperties.has(property.name))continue;
+   payloadMeasurements(property.value,into);
+  }
+ }
+ return [...into.values()].sort((a,b)=>b.time-a.time);
 }
 
 function measuredAt(time:number):string{
@@ -203,10 +222,16 @@ function weightTrend(records:ScaleRecord[]):HTMLElement|undefined{
  return figure;
 }
 
-/** Body composition is published per model, so the page shows the readings the
- * device actually declares instead of assuming one fixed set of metrics. */
+const capabilityNotes:{key:keyof Pick<ScaleCapability,'weight'|'bodyComposition'|'history'|'claim'>;label:string;off:string}[]=[
+ {key:'weight',label:'体重',off:'该型号没有公开体重读数'},
+ {key:'bodyComposition',label:'身体成分',off:'该型号只上报体重，不含体脂率等成分'},
+ {key:'history',label:'历史记录',off:'该型号不上传称重记录，只能读取账号已有记录'},
+ {key:'claim',label:'成员认领',off:'该型号不支持多成员待认领记录'},
+];
+
 export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;history?:()=>Promise<ScaleRecord[]>}):HTMLElement{
- const readings=scaleReadings(p.panel);
+ const capability=scaleCapabilities(p.panel);
+ const readings=capability.weight?scaleReadings(p.panel):[];
  const stage=element('div','device-stage'),page=element('section','device-page page-scale');
  stage.append(page);page.dataset.presentationTemplate='scale';page.dataset.scaleView='home';
  const back=button('','page-icon-button',p.back,'back');back.setAttribute('aria-label','返回家庭');
@@ -220,6 +245,7 @@ export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;hist
  const when=element('p','scale-when');
  const note=element('p','scale-note');
  const hero=element('section','scale-hero',weight,when,note);
+ hero.hidden=!capability.weight;
 
  const metrics=element('div','scale-metrics');
  const report=element('div','scale-report');
@@ -231,6 +257,17 @@ export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;hist
  });
  reportToggle.setAttribute('aria-expanded','false');
  const card=element('section','scale-card',metrics,reportToggle,report);
+ card.hidden=!capability.bodyComposition;
+
+ const claimsCard=element('section','scale-card scale-claim-card');
+ claimsCard.hidden=!capability.claim;
+ const claimList=element('div','scale-claim-list');
+ claimsCard.append(
+  element('header','scale-claim-heading',
+   element('h3','','待认领记录'),
+   element('p','','称重后为这条记录选择成员，下次就能对上号。')),
+  claimList,
+  element('p','scale-claim-note','认领只记录在本机，不会写回设备或账号。'));
 
  const historyList=element('div','scale-history-list');
  historyList.hidden=true;
@@ -243,7 +280,23 @@ export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;hist
  historyCard.hidden=true;
  const trendSlot=element('div','scale-trend-slot');
 
- body.append(hero,trendSlot,card,historyCard);
+ const meta=element('div','scale-meta',
+  element('p','scale-model-line',`型号 ${p.device.model} · ${familyLabel(capability.family)}`),
+  element('div','scale-capabilities'));
+ for(const item of capabilityNotes){
+  const on=capability[item.key];
+  const chip=element('span','scale-capability',item.label);
+  chip.dataset.state=on?'on':'off';
+  chip.title=on?'此型号支持':item.off;
+  meta.lastElementChild!.append(chip);
+ }
+
+ const empty=element('section','scale-card scale-empty-card',
+  element('h3','','该型号没有公开读数'),
+  element('p','','米家公开的型号描述里没有体重属性。用手机米家同步一次后，历史记录仍会显示在这里。'));
+ empty.hidden=capability.weight||capability.bodyComposition;
+
+ body.append(meta,hero,trendSlot,card,claimsCard,empty,historyCard);
  page.append(body);
 
  const unavailable=()=>{
@@ -289,20 +342,76 @@ export function scalePage(p:{device:Device;panel?:DevicePanel;back:()=>void;hist
   historyCard.hidden=false;
  };
 
- const local=p.device.online?readings:[];
+ // 待认领记录来自设备自己上报的负载；设备登记过成员的记录不再要求认领。
+ const measurements=capability.claim?panelMeasurements(p.panel):[];
+ const members:ScaleMember[]=capability.claim?scaleMembers(p.panel):[];
+ let claims=capability.claim?loadClaims(p.device.did):{};
+ const memberLabel=(id:string)=>id==='self'?'我自己':members.find(member=>member.id===id)?.label??id;
+ const paintClaims=():void=>{
+  claimList.replaceChildren();
+  const pending:ScaleMeasurement[]=[];
+  const claimed:{measurement:ScaleMeasurement;label:string;registered:boolean}[]=[];
+  for(const measurement of measurements){
+   const registered=measurement.userId?members.find(member=>member.id===measurement.userId):undefined;
+   const claim=claims[claimKey(measurement)];
+   if(registered)claimed.push({measurement,label:registered.label,registered:true});
+   else if(claim)claimed.push({measurement,label:memberLabel(claim.member),registered:false});
+   else pending.push(measurement);
+  }
+  for(const measurement of pending.slice(0,6)){
+   const select=element('select','scale-claim-select') as HTMLSelectElement;
+   select.setAttribute('aria-label','选择成员');
+   const blank=element('option','','选择成员') as HTMLOptionElement;
+   blank.value='';select.append(blank);
+   const self=element('option','','我自己') as HTMLOptionElement;
+   self.value='self';select.append(self);
+   for(const member of members){
+    const option=element('option','',member.label) as HTMLOptionElement;
+    option.value=member.id;select.append(option);
+   }
+   select.addEventListener('change',()=>{
+    if(!select.value)return;
+    claims=saveClaim(p.device.did,claimKey(measurement),select.value);
+    paintClaims();
+   });
+   claimList.append(element('div','scale-claim-row',
+    element('div','scale-claim-copy',
+     element('p','scale-claim-weight',`${measurement.weight.toFixed(1)} kg`),
+     element('p','scale-claim-when',measurement.time?measuredAt(measurement.time):'时间未上报')),
+    select));
+  }
+  for(const item of claimed.slice(0,4)){
+   const undo=button('撤销','scale-claim-undo',()=>{
+    claims=saveClaim(p.device.did,claimKey(item.measurement),null);
+    paintClaims();
+   });
+   undo.disabled=item.registered;
+   if(item.registered)undo.hidden=true;
+   claimList.append(element('div','scale-claim-row scale-claim-row-claimed',
+    element('div','scale-claim-copy',
+     element('p','scale-claim-weight',`${item.measurement.weight.toFixed(1)} kg`),
+     element('p','scale-claim-when',`${item.measurement.time?measuredAt(item.measurement.time):'时间未上报'} · ${item.label}`)),
+    undo));
+  }
+  if(!claimList.childElementCount)
+   claimList.append(element('p','scale-claim-empty','暂无待认领记录。下次称重后，未能匹配成员的记录会出现在这里。'));
+ };
+ if(capability.claim)paintClaims();
+
+ const local=capability.weight?readings:[];
  const main=local[0];
- paintWeight(main?Number.parseFloat(main.text.replace(/[^\d.]/g,'')):undefined);
- paintMetrics(local.slice(1),local.slice(4));
+ if(capability.weight)paintWeight(main?Number.parseFloat(main.text.replace(/[^\d.]/g,'')):undefined);
+ if(capability.bodyComposition)paintMetrics(local.slice(1),local.slice(4));
  if(p.history){
   void cachedHistory(p.device.did,p.history).then(records=>{
    if(!page.isConnected)return;
    const fromRecords=recordReadings(records);
    if(!fromRecords.readings.length)return;
    const latest=fromRecords.latest;
-   paintWeight(latest?.weight,latest?.time,fromRecords.delta);
-   paintMetrics(fromRecords.readings.slice(1),fromRecords.readings.slice(4));
+   if(capability.weight)paintWeight(latest?.weight,latest?.time,fromRecords.delta);
+   if(capability.bodyComposition)paintMetrics(fromRecords.readings.slice(1),fromRecords.readings.slice(4));
    const trend=weightTrend(records);
-   if(trend)trendSlot.replaceChildren(trend);
+   if(trend&&capability.history)trendSlot.replaceChildren(trend);
    paintHistory(records);
   }).catch(()=>{/* The device reading, if any, stays on screen. */});
  }

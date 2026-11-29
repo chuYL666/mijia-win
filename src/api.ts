@@ -53,6 +53,7 @@ export const api = {
   appUpdateStatus:()=>call<import('./application-settings').AppUpdateStatus>('app_update_status'),
   checkAppUpdate:()=>call<import('./application-settings').AppUpdateStatus>('check_app_update'),
   startAppUpdate:()=>call<import('./application-settings').AppUpdateStatus>('start_app_update'),
+  openAppDownload:(url:string)=>call<void>('open_app_download',{url}),
   appUpdateResult:()=>call<import('./application-settings').AppUpdateResult|null>('app_update_result'),
   acknowledgeAppUpdate:(id:string)=>call<void>('acknowledge_app_update',{id}),
   openAppReleaseNotes:()=>call<void>('open_app_release_notes'),

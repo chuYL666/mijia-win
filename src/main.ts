@@ -22,6 +22,7 @@ import {monitorEligible} from './monitor';
 import {MonitorCatalogController} from './monitor-catalog';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
+import {showUpdateAvailable} from './ui/app-update-available';
 import {isTauri,invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {adoptFullscreen} from './desktop-fullscreen';
@@ -534,6 +535,7 @@ export class App {
   private accountMenuOpen = false;
   private application=new ApplicationSettingsController(()=>{this.render();});
   private startupIntent:'pending'|'done'|'cancelled'='pending';private startupRetry?:ReturnType<typeof setTimeout>;private inBackground=false;private startupForced=false;
+  private updateCheckBoot?:ReturnType<typeof setTimeout>;private updateCheckTimer?:ReturnType<typeof setInterval>;
   private settingsOpen = false;
   private settingsView=createSettingsViewState();
   private monitorSettingsReturn?:typeof this.settingsView;
@@ -584,6 +586,23 @@ export class App {
     outlet: device => this.renderOutletPage(device),
   };
 
+  /** 启动后自动检查一次，之后每 6 小时复查；失败保持静默，不打断使用。 */
+  private scheduleUpdateCheck():void{
+    if(this.updateCheckBoot)clearTimeout(this.updateCheckBoot);
+    if(this.updateCheckTimer)clearInterval(this.updateCheckTimer);
+    this.updateCheckBoot=setTimeout(()=>{void this.runUpdateCheck();},9000);
+    this.updateCheckTimer=setInterval(()=>{void this.runUpdateCheck();},6*60*60*1000);
+  }
+
+  private async runUpdateCheck():Promise<void>{
+    if(this.disposed)return;
+    try{
+      const status=await api.checkAppUpdate();
+      this.application.acceptUpdate(status,this.settingsOpen);
+      if(status.state==='available')await showUpdateAvailable(status);
+    }catch{/* 网络或服务异常时静默返回，设置页仍可手动检查 */}
+  }
+
   async start(): Promise<void> {
     this.render();
     // Start the two independent local reads while native event listeners bind.
@@ -591,7 +610,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -618,6 +637,7 @@ export class App {
       void this.refreshWidgetSupport();
       void invoke<ResourceState>('desktop_resource_snapshot').then(state=>this.acceptResourceState(state)).catch(()=>{});
       void showAppUpdateResult();
+      this.scheduleUpdateCheck();
     }
     document.addEventListener('click',event=>{if(this.startupIntent==='pending'&&this.session?.loggedIn&&(event.target as Element)?.closest('.home-topbar,.room-tabs,.settings-page,.device-card'))this.startupIntent='cancelled';},{capture:true,signal:this.lifetime.signal});
     document.addEventListener('click',()=>{this.motionFromInteraction=true;queueMicrotask(()=>{this.motionFromInteraction=false;});},{capture:true,signal:this.lifetime.signal});

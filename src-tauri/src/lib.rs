@@ -1428,6 +1428,7 @@ mod desktop {
                 crate::app_update::app_update_status,
                 crate::app_update::check_app_update,
                 crate::app_update::start_app_update,
+                crate::app_update::open_app_download,
                 crate::app_update::result::app_update_result,
                 crate::app_update::result::acknowledge_app_update,
                 crate::app_update::result::open_app_release_notes,

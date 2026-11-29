@@ -45,7 +45,7 @@ export class ApplicationSettingsController{
   check.prepend(icon('refresh'));check.dataset.focusKey='app-update-check';check.disabled=busy||!status.supported;
   card.append(element('header','settings-about-header',element('div','settings-about-brand',logo,identity),check));
   const result=element('div','settings-update-result');result.dataset.state=this.updateError?'error':status.state;result.setAttribute('role','status');result.setAttribute('aria-live','polite');
-  if(this.updateError||['downloading','ready','installing'].includes(status.state))result.append(element('span','settings-update-message',this.updateError||status.message));
+  if(this.updateError||['available','downloading','ready','installing'].includes(status.state))result.append(element('span','settings-update-message',this.updateError||status.message));
   result.hidden=!result.childElementCount&&status.state!=='downloading';
   if(status.state==='downloading'){
    const progress=element('progress','settings-update-progress');progress.setAttribute('aria-label','更新下载进度');
@@ -57,6 +57,9 @@ export class ApplicationSettingsController{
    const install=button(status.state==='error'?'重试更新':'更新中…','settings-action settings-about-button settings-update-primary',()=>{void this.updateAction(()=>api.startAppUpdate());});install.dataset.focusKey='app-update-install';install.disabled=busy;actions.append(install);
   }else if(status.canDownload){
    const download=button(status.state==='downloading'?'更新中…':'立即更新','settings-action settings-about-button settings-update-primary',()=>{void this.updateAction(()=>api.startAppUpdate());});download.dataset.focusKey='app-update-download';download.disabled=busy;actions.append(download);
+  }else if(status.downloadUrl){
+   const downloadUrl=status.downloadUrl;
+   const download=button('前往下载','settings-action settings-about-button settings-update-primary',()=>{void this.updateAction(()=>api.openAppDownload(downloadUrl));});download.dataset.focusKey='app-update-download';download.disabled=busy;actions.append(download);
   }
   if(actions.childElementCount)overview.append(actions);overview.hidden=!result.childElementCount&&!actions.childElementCount;card.append(overview);
   if(status.notes&&status.latestVersion&&status.latestVersion!==status.currentVersion){const notes=element('details','settings-update-notes');notes.open=this.aboutNotesOpen;notes.addEventListener('toggle',()=>{this.aboutNotesOpen=notes.open;});notes.append(element('summary','',`版本 ${status.latestVersion} 更新内容`),element('p','',status.notes.slice(0,16000)));card.append(notes);}
