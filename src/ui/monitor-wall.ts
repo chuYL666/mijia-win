@@ -20,6 +20,7 @@ export class MonitorWall {
  private detail?:{tile:Tile;revision:number;leaseId:string;root:HTMLDialogElement;closing?:boolean};private detailEpoch=0;private detailOpening=false;private detailClosing:Promise<void>=Promise.resolve();
  private selection?:WallSelection;
  private groupKey='';private order:string[]=[];private qualities=new Map<string,string>();private cellCounts=new Map<string,number>();
+ private stalls=new Map<string,{count:number;at:number}>();
  private page=0;private pageCount=0;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
  private deferredRoster=false;
@@ -90,7 +91,7 @@ export class MonitorWall {
   this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
   this.observer.observe(this.root);
   if(this.key!==key){
-   this.leaveTileFullscreen();this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.key=key;this.context={homeId:snapshot.homeId,generation:snapshot.generation,...scope};
+   this.leaveTileFullscreen();this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.stalls.clear();this.grid.replaceChildren();this.key=key;this.context={homeId:snapshot.homeId,generation:snapshot.generation,...scope};
    for(const device of devices)this.addTile(device);
    if(devices.length){
     for(const tile of this.tiles.values())tile.setResourcePaused(this.paused,this.presentationHidden);
@@ -193,6 +194,9 @@ export class MonitorWall {
   fullscreen.tile.setWallFullscreen(false);this.updatePagination();return true;
  }
  private addTile(device:Device):void {
+  const tile=this.createTile(device);this.tiles.set(device.did,tile);this.grid.append(tile.root);
+ }
+ private createTile(device:Device):Tile {
   const home=this.context?.memberHomes?.[device.did]??this.context?.homeId;
   const qualityKey=JSON.stringify([home,device.did,device.model]);
   const tile:Tile=new Tile(device,()=>this.connection.retry(device.did),()=>this.connection.decoderFailed(device.did),{
@@ -200,7 +204,8 @@ export class MonitorWall {
    fullscreenInWall:()=>this.toggleFullscreenInWall(tile),
    rememberQuality:quality=>{this.qualities.set(qualityKey,quality);},
    lensLayoutChange:()=>this.layout(),
-   stalled:attempt=>{if(attempt>=2)this.connection.rebuildGroup();else this.connection.retryStream(device.did);},
+   stalled:()=>this.stallTile(device.did),
+   recovered:()=>this.stalls.delete(device.did),
    command:(revision,operation)=>this.connection.command(device.did,revision,operation),
    screenshot:(revision,png)=>this.connection.screenshot(device.did,revision,png),
    context:this.context?{homeId:this.context.memberHomes?.[device.did]??this.context.homeId,generation:this.context.generation,did:device.did}:undefined,
@@ -212,7 +217,34 @@ export class MonitorWall {
     return this.connection.microphone(device.did,revision,null,packet);
    },
    beforeTalk:async()=>{await Promise.all([...this.tiles.values()].filter(other=>other!==tile).map(other=>other.page.stopTalk()));},
-  });this.tiles.set(device.did,tile);this.grid.append(tile.root);
+  });
+  return tile;
+ }
+ /** Repair for a tile that stopped presenting frames.
+  * A decoder that has wedged cannot be revived by a new stream on its own, which is
+  * why only closing and reopening the wall ever brought the picture back. So the
+  * tile is rebuilt exactly as a wall reopen would build it, and the backend stream
+  * is restarted underneath it. Three failed repairs recreate the whole media group. */
+ private stallTile(did:string):void{
+  const previous=this.tiles.get(did);
+  if(!previous||this.paused)return;
+  const now=Date.now(),stall=this.stalls.get(did);
+  const attempt=stall&&now-stall.at<180000?stall.count+1:1;
+  this.stalls.set(did,{count:attempt,at:now});
+  // Three failed repairs in a row: the single stream is not the problem, the whole
+  // media group is, so recreate it exactly as reopening the wall would.
+  if(attempt>=3){this.stalls.delete(did);this.connection.rebuildGroup();return;}
+  this.connection.retryStream(did);
+  // Never yank a tile that owns a recording or a talk session.
+  if(previous.protectedWork)return;
+  if(this.detail?.tile===previous)this.closeDetail(true);
+  if(this.fullscreenTile?.tile===previous)this.leaveTileFullscreen();
+  const next=previous.root.nextSibling,device=previous.device;
+  previous.dispose();this.tiles.delete(did);
+  const tile=this.createTile(device);
+  this.tiles.set(did,tile);this.grid.insertBefore(tile.root,next);
+  tile.setResourcePaused(this.paused,this.presentationHidden);
+  this.layout();
  }
  private layoutFrame?:number;
  private layout():void {

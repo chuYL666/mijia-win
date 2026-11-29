@@ -825,6 +825,19 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .purifier-stat-value { font-size:30px; line-height:38px; font-weight:250; color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
 .purifier-stat-label { font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#777); }
 @media(max-height:540px){.purifier-stats{margin-top:14px}.purifier-stat-value{font-size:24px;line-height:30px}}
+.purifier-filters{margin:0 20px 22px;padding:14px 16px;border-radius:var(--device-card-radius,16px);background:var(--surface-card,#fff);flex:none}
+.purifier-filters-title{margin:0 0 10px;font-size:var(--device-description-size);line-height:18px;font-weight:500;color:var(--text-secondary,#708fa9)}
+.purifier-filter + .purifier-filter{margin-top:12px}
+.purifier-filter-head{display:flex;align-items:baseline;gap:8px}
+.purifier-filter-name{flex:1;min-width:0;font-size:14px;color:var(--text-primary,#333)}
+.purifier-filter-caption{flex:none;font-size:12px;line-height:16px;color:var(--text-muted,#9aa7b2);font-variant-numeric:tabular-nums}
+.purifier-filter-value{flex:none;min-width:52px;text-align:right;font-size:20px;line-height:26px;font-weight:300;color:var(--text-primary,#333);font-variant-numeric:tabular-nums}
+.purifier-filter-bar{position:relative;height:6px;margin-top:6px;border-radius:3px;background:var(--divider,rgba(0,0,0,.08));overflow:hidden}
+.purifier-filter-fill{display:block;height:100%;border-radius:3px;background:var(--accent,#3ba7f0);transition:width .3s ease}
+.purifier-filter-fill[data-level=warn]{background:#f5a524}
+.purifier-filter-fill[data-level=low]{background:#e5484d}
+.purifier-filter-value.reading-unavailable{font-size:13px;color:var(--text-muted,#9aa7b2)}
+@media(max-height:540px){.purifier-filters{margin:0 14px 14px;padding:10px 12px}.purifier-filters-title{margin-bottom:8px}.purifier-filter + .purifier-filter{margin-top:8px}.purifier-filter-value{font-size:17px;line-height:22px}}
 .scale-content { padding:0 24px 26px; }
 .scale-hero { text-align:center; padding:56px 0 40px; }
 .scale-label { font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#708fa9); }

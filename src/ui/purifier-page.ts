@@ -1,4 +1,4 @@
-import type {Device,DevicePanel,Property} from '../types';
+import type {Device,DevicePanel,Property,Service} from '../types';
 import {detailProperty,detailServices} from '../appliance-details';
 import {numericValue} from '../panel-layout';
 import {waterHardness} from '../kitchen-controls';
@@ -8,6 +8,52 @@ import {deviceUnavailablePage} from './device-unavailable';
 import {missingReadingText} from '../logic';
 
 interface PurifierReadings { tds?:Property; raw?:Property; temperature?:Property; }
+export interface PurifierFilter { label:string; life:Property; left?:Property; used?:Property; }
+
+/** Numeric properties that came back from the panel are usable even when the
+ * firmware omits the read access flag, which several purifiers do for cartridges. */
+function numericProperty(service:Service,name:string):Property|undefined{
+ const property=detailProperty(service,name)??(()=>{
+  const matches=service.properties.filter(item=>item.name===name);
+  return matches.length===1&&/^(u?int(8|16|32|64)|float|double)$/.test(matches[0].format)?matches[0]:undefined;
+ })();
+ return property;
+}
+/** Filter cartridges live in one `filter` service each; the count differs by model. */
+export function purifierFilters(panel:DevicePanel|undefined):PurifierFilter[]{
+ const candidates=detailServices(panel)
+  .map(service=>({service,life:numericProperty(service,'filter-life-level')}))
+  .filter((item):item is {service:Service;life:Property}=>item.life!==undefined);
+ return candidates.map(({service,life},index)=>({
+  label:filterLabel(service,index,candidates.length),
+  life,
+  left:numericProperty(service,'filter-left-time'),
+  used:numericProperty(service,'filter-used-time'),
+ }));
+}
+function filterLabel(service:Service,index:number,total:number):string{
+ const description=service.description??'',name=service.name??'';
+ if(/ppc|复合/i.test(description))return '复合滤芯';
+ if(/(?:^|\W)ro(?:\W|$)|反渗透|osmosis/i.test(description))return '反渗透滤芯';
+ if(/ppc|复合/i.test(name))return '复合滤芯';
+ if(/ro|osmosis/i.test(name)&&name!=='filter')return '反渗透滤芯';
+ return total>1?`滤芯 ${index+1}`:'滤芯';
+}
+function filterValue(property:Property|undefined):number|undefined{
+ const value=property?.value;
+ return typeof value==='number'&&Number.isFinite(value)?value:undefined;
+}
+function filterCaption(filter:PurifierFilter):string|undefined{
+ const left=filterValue(filter.left);
+ if(left!==undefined&&left>0)return `剩余约 ${days(filter.left!,left)}`;
+ const used=filterValue(filter.used);
+ if(used!==undefined&&used>0)return `已使用 ${days(filter.used!,used)}`;
+ return undefined;
+}
+function days(property:Property,value:number):string{
+ const hours=(property.unit??'days')==='hours'||property.unit==='hour';
+ return hours?`${Math.max(1,Math.round(value/24))} 天`:`${Math.round(value)} 天`;
+}
 
 function purifierReadings(panel:DevicePanel|undefined):PurifierReadings{
  const services=detailServices(panel);
@@ -40,13 +86,41 @@ function readingText(device:Device,property:Property|undefined):string{
  return value!=null&&Number.isFinite(value)?String(value):missingReadingText;
 }
 
+/** Remaining life is the reading users open this page for, so each cartridge gets
+ * its own bar plus the days left when the firmware publishes them. */
+function filterSection(filters:PurifierFilter[],online:boolean):HTMLElement{
+ const section=element('section','purifier-filters');
+ section.append(element('h3','purifier-filters-title','滤芯剩余'));
+ for(const filter of filters){
+  const raw=online?filterValue(filter.life):undefined;
+  const percent=raw===undefined?undefined:Math.max(0,Math.min(100,Math.round(raw)));
+  const row=element('div','purifier-filter');
+  row.dataset.siid=String(filter.life.siid);row.dataset.piid=String(filter.life.piid);row.dataset.filterName=filter.label;
+  const value=element('span',percent===undefined?'purifier-filter-value reading-unavailable':'purifier-filter-value',percent===undefined?missingReadingText:`${percent}%`);
+  const caption=online?filterCaption(filter):undefined;
+  const head=element('div','purifier-filter-head',element('span','purifier-filter-name',filter.label));
+  if(caption)head.append(element('span','purifier-filter-caption',caption));
+  head.append(value);
+  const bar=element('div','purifier-filter-bar');
+  bar.setAttribute('role','progressbar');bar.setAttribute('aria-label',`${filter.label}剩余`);bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');
+  if(percent!==undefined)bar.setAttribute('aria-valuenow',String(percent));
+  const fill=element('i','purifier-filter-fill');
+  fill.style.width=`${percent??0}%`;
+  if(percent!==undefined)fill.dataset.level=percent<=10?'low':percent<=30?'warn':'ok';
+  bar.append(fill);row.append(head,bar);
+  section.append(row);
+ }
+ return section;
+}
+
 /** Desktop purifier is a status-only page. */
 export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;softener?:boolean}):HTMLElement{
  const readings=p.softener?{}:purifierReadings(p.panel);
  const {tds,raw,temperature}=readings;
+ const filters=p.softener?[]:purifierFilters(p.panel);
  const hardness=p.softener?waterHardness(p.device,p.panel):undefined;
  const report=!p.softener&&p.device.model==='xiaomi.waterpuri.lx32'&&!p.panel?.unsupportedReason?p.panel?.purifier:undefined;
- if(!p.softener&&!tds&&!raw&&!temperature&&!report)return deviceUnavailablePage(p.device,p.back);
+ if(!p.softener&&!tds&&!raw&&!temperature&&!filters.length&&!report)return deviceUnavailablePage(p.device,p.back);
  const stage=element('div','device-stage'),page=element('section','device-page page-purifier purifier-status-only');
  stage.append(page);page.dataset.purifierView='home';page.dataset.presentationTemplate=p.softener?'water-softener':'purifier';
  const back=button('','page-icon-button',p.back,'back');back.setAttribute('aria-label','返回家庭');page.append(element('header','device-page-header',back,element('div','device-page-title',element('h2','',p.device.name))));
@@ -83,5 +157,6 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
    const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 50Q187.5 10 375 50T750 50Q937.5 10 1125 50T1500 50V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
   }
   hero.append(wave);body.append(hero);
+ if(filters.length)body.append(filterSection(filters,p.device.online));
  return stage;
 }

@@ -24,6 +24,7 @@ export interface MonitorTileActions {
  rememberQuality?:(quality:string)=>void;
  lensLayoutChange?:()=>void;
  stalled?:(attempt:number)=>void;
+ recovered?:()=>void;
  command:(revision:number,operation:MonitorOperation)=>Promise<CameraReply>;
  screenshot:(revision:number,png:string)=>Promise<SavedCameraMedia|null>;
  open:()=>void;
@@ -135,13 +136,14 @@ export class Tile {
   if(this.lastFrameAt>0&&gap<20000){this.stallRetries=0;this.armStall();return;}
   this.stallRetries=Math.min(this.stallRetries+1,3);
   this.root.dataset.stallCount=String(this.stallRetries);
-  // Rebuild the local media pipeline before asking the backend for a new stream:
-  // a decoder that stopped presenting frames keeps the element black even when new
-  // packets arrive, which is why only closing the wall used to bring the picture back.
-  this.disposePlayer();this.page.dispose();this.lastFrameAt=0;
-  // A tile that keeps coming back black is not fixed by another single-stream retry:
-  // the wall escalates to rebuilding the whole media group.
-  this.actions.stalled?.(this.stallRetries);
+  // Stop the wedged pipeline right away, then let the wall replace this tile with a
+  // brand new player. Disposing the player here used to leave the tile without any
+  // path back to a mounted player, so it stayed black until the wall was reopened.
+  this.disposePlayer();
+  if(this.actions.stalled)this.actions.stalled(this.stallRetries);
+  // Without a wall handler the tile is on its own: dispose the player and clear the
+  // view key so the next row remounts it from scratch.
+  else{this.page.dispose();this.viewKey='';}
   this.armStall(Tile.stallDelays[this.stallRetries]);
  }
  private get isFullscreen():boolean{return document.fullscreenElement===this.root||this.root.hasAttribute('data-wall-fullscreen');}
@@ -258,7 +260,8 @@ export class Tile {
  }
  private onFrame({lensId,count}:CameraFrameNotice):void{
   if(this.disposed||this.failed||this.resourcePaused)return;
-  this.lastFrameAt=performance.now();this.stallRetries=0;
+  if(this.stallRetries>0){this.stallRetries=0;delete this.root.dataset.stallCount;this.actions.recovered?.();}
+  this.lastFrameAt=performance.now();
   const data=this.root.dataset,ready=data.playing==='true';
   data.firstFrameMs??=(performance.now()-this.openedAt).toFixed(1);
   const view=mediaView(this.page.primaryVideo),width=String(view.videoWidth),height=String(view.videoHeight);
