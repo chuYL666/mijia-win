@@ -216,7 +216,7 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
   }
   const wave=element('div','purifier-wave');wave.setAttribute('aria-hidden','true');
   for(const [index,color]of ['#cbd9e5','#b4cbdf','#a4bfd5'].entries()){
-   const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 50Q187.5 10 375 50T750 50Q937.5 10 1125 50T1500 50V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
+   const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 56Q187.5 26 375 56T750 56Q937.5 26 1125 56T1500 56V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
   }
   hero.append(wave);body.append(hero);
  const usageCard=usageSection(usage,p.device.online);

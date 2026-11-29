@@ -812,7 +812,8 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 /* lx32 vendor profile: 750px design normalized to the 405px reference. */
 .page-purifier { color:var(--text-primary,#111); background:var(--surface-page,#f7f7f7); }
 .page-purifier[data-purifier-view="cup"],.page-purifier[data-purifier-view="filter"] { background:var(--surface-card,#fff); }
-.purifier-hero { position:relative; height:347px; text-align:center; padding-top:45px; }
+/* 水位固定占底部 130px，内容区用 padding-bottom 让位，任何高度下都不会盖住 TDS 与水温。 */
+.purifier-hero { position:relative; height:auto; min-height:347px; box-sizing:border-box; text-align:center; padding:45px 0 var(--purifier-water-height,130px); --purifier-water-height:clamp(110px,16vh,168px); }
 .purifier-tds-label {color:var(--text-secondary,#708fa9); font-size:var(--device-description-size); line-height:18px; }
 .purifier-tds { font-size:86px; font-weight:200; line-height:104px;color:var(--text-secondary,#708fa9); font-variant-numeric:tabular-nums; }
 .purifier-tds-zero { color:var(--text-muted,#ced8df); }
@@ -859,11 +860,11 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .scale-caption { margin-top:6px; font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#777); font-variant-numeric:tabular-nums; }
 .scale-caption[hidden], .scale-metrics[hidden] { display:none; }
 @media(max-height:540px){.scale-hero{padding:20px 0 16px}.scale-value{font-size:64px;line-height:76px}}
-.purifier-wave { position:absolute; bottom:0; width:100%; height:calc(40% + 34px + var(--device-header-height,56px) * .4); overflow:hidden; pointer-events:none; }
-.purifier-wave-layer { position:absolute; inset:0 auto 0 0; width:200%; animation:purifier-wave-flow 11s linear infinite; }
+.purifier-wave { position:absolute; bottom:0; left:0; right:0; height:var(--purifier-water-height,130px); overflow:hidden; pointer-events:none; }
+.purifier-wave-layer { position:absolute; inset:0 auto 0 0; width:200%; animation:purifier-wave-flow 14s linear infinite; }
 .purifier-wave-layer::after { content:""; position:absolute; top:79px; bottom:0; left:0; right:0; background:var(--water-color); }
-.purifier-wave-layer.wave-1 { top:8px; animation-duration:8s; animation-delay:-3s; }
-.purifier-wave-layer.wave-2 { top:17px; animation-duration:6s; animation-delay:-4s; }
+.purifier-wave-layer.wave-1 { top:8px; animation-duration:10s; animation-delay:-3s; }
+.purifier-wave-layer.wave-2 { top:17px; animation-duration:7.5s; animation-delay:-4s; }
 @keyframes purifier-wave-flow { to { transform:translateX(-50%); } }
 @media(prefers-reduced-motion:reduce){.purifier-wave-layer{animation:none}}
 .purifier-wave svg { display:block; width:100%; height:80px; }
@@ -1263,8 +1264,8 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .family-plus .icon,.family-remove-device .icon{width:14px;height:14px}.family-remove-device{display:grid;place-items:center}.family-remove-url .icon{width:20px;height:20px}.family-more .icon{width:24px;height:24px}.family-name-option{display:flex;align-items:center;justify-content:center;gap:5px}.family-name-option>.icon{width:18px;height:18px}.router-speed-arrow{width:14px;height:14px}.ir-up>.icon{transform:rotate(180deg)}.ir-left>.icon{transform:rotate(90deg)}.ir-right>.icon{transform:rotate(-90deg)}
 
 /* Desktop scope: status-only purifier, aligned dispenser rows and full-row hover. */
-.page-purifier.purifier-status-only>.device-page-scroll{display:flex;flex-direction:column;overflow:hidden;padding:0}
-.purifier-status-only .purifier-hero{flex:1;min-height:0;height:auto;padding-top:34px}
+.page-purifier.purifier-status-only>.device-page-scroll{display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;padding:0}
+.purifier-status-only .purifier-hero{flex:1 1 auto;min-height:auto;height:auto;padding-top:34px;display:flex;flex-direction:column;justify-content:flex-start;align-items:center}
 .device-page.device-surfaces.page-dispenser-home .dispenser-mode-card{padding-inline:0;overflow:hidden}
 .page-dispenser-home .dispenser-card-heading{margin-inline:20px}
 .device-page.device-surfaces.page-dispenser-home .dispenser-mode-row{min-height:80px;padding-inline:20px;position:relative;border-bottom:0}
@@ -1272,7 +1273,8 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .device-page.device-surfaces.page-dispenser-mode .dispenser-mode-content,.device-page.device-surfaces.page-dispenser-new .dispenser-mode-content{padding:0 32px 24px}
 .device-page.device-surfaces.page-dispenser-mode .dispenser-setting-row,.device-page.device-surfaces.page-dispenser-new .dispenser-setting-row{padding-inline:0}
 @media(hover:hover){.page-dispenser-home .dispenser-mode-row:not(:disabled):hover{background:var(--surface-hover,#f7f7f7)}}
-@media(max-height:540px){.purifier-status-only .purifier-hero{padding-top:16px}.purifier-status-only .purifier-tds{font-size:64px;line-height:80px}.purifier-status-only .purifier-temperature{margin-top:14px;line-height:40px}}
+@media(max-height:760px){.purifier-status-only .purifier-hero{padding-top:26px;--purifier-water-height:96px}}
+@media(max-height:540px){.purifier-status-only .purifier-hero{padding-top:16px;--purifier-water-height:92px}.purifier-status-only .purifier-tds{font-size:64px;line-height:80px}.purifier-status-only .purifier-temperature{margin-top:14px;line-height:40px}}
 
 /* Hide scrollbars while retaining wheel, touch and keyboard scrolling. */
 .device-page,.device-page *{scrollbar-width:none}.device-page::-webkit-scrollbar,.device-page ::-webkit-scrollbar{display:none}
