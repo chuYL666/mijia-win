@@ -123,11 +123,17 @@ pub fn quality_body(model: &str, quality: u8) -> serde_json::Value {
     }
     body
 }
+/// The care assistant reads the account's cloud event list, so it works for any
+/// camera the cloud already keeps events for — not only for the models whose
+/// thumbnails and clips were verified one by one. The verified list still marks
+/// the models that are known to work; every other camera with a media profile is
+/// offered as well, and an account without the service simply gets an empty day.
 pub fn care(model: &str) -> bool {
     registry()
         .media
         .iter()
         .any(|p| p.family == "miss" && p.care && p.models.iter().any(|m| m == model))
+        || media(model).is_some()
 }
 
 #[cfg(test)]
@@ -156,5 +162,19 @@ mod tests {
         }
         assert!(sd("unverified.camera.fixture").is_none());
         assert!(doorbell("linp.doorbell.g04").is_none());
+    }
+    #[test]
+    fn care_reaches_past_the_verified_list_to_every_media_camera() {
+        // The account's cloud event list is what the assistant reads, so a camera
+        // with a media profile is offered it even without a verified thumbnail.
+        let unverified = registry()
+            .media
+            .iter()
+            .find(|p| !p.care && !p.models.is_empty())
+            .expect("a media camera without verified care support");
+        let model = unverified.models[0].as_str();
+        assert!(media(model).is_some());
+        assert!(care(model));
+        assert!(!care("unverified.camera.fixture"));
     }
 }

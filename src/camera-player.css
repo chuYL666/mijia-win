@@ -105,3 +105,30 @@
 
 .camera-replay-actions>.camera-icon-button>svg{background:transparent;border-radius:0}.camera-tool-actions>.camera-icon-button[hidden]{display:none!important}
 .camera-recording-status{position:absolute;z-index:12;right:10px;top:10px;display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:5px;background:#d72b35e8;color:var(--on-color,#fff);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;pointer-events:none}.camera-recording-status:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--surface-card,#fff);flex:none}.camera-recording-status[hidden],.camera-recording-notice[hidden]{display:none!important}.camera-recording-notice{position:absolute;z-index:13;left:50%;bottom:64px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;max-width:90%;padding:8px 12px;border-radius:6px;background:#171717df;color:var(--on-color,#fff);font-size:12px;pointer-events:auto;overflow-wrap:anywhere}.camera-recording-notice>button{flex:none;border:0;background:transparent;color:#65d8dc;font:inherit;min-height:30px;padding:0 4px}.camera-icon-button[data-recording=true],.camera-replay-actions>button[aria-pressed=true]{color:#ed3741}
+
+/* 看家助手 event strip — the mobile home screen's row of 9-second clips, kept
+   directly under the live picture so one tap replays the newest event. */
+.camera-care-strip{margin:14px 14px 0;padding:12px 14px 14px;border-radius:16px;background:var(--surface-card,#fff);flex:none}
+.camera-care-strip[hidden]{display:none}
+.camera-care-strip-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px}
+.camera-care-strip-title{margin:0;font-size:15px;line-height:22px;font-weight:600;color:var(--text-primary,#222)}
+.camera-care-strip-more{display:grid;place-items:center;border:0;background:transparent;padding:0;width:28px;height:28px;border-radius:50%;color:var(--text-muted,#aaa);cursor:pointer;flex:none}
+.camera-care-strip-more:hover{background:var(--surface-hover,#f4f4f4)}
+.camera-care-strip-more svg{width:18px;height:18px}
+.camera-care-strip-more:focus-visible{outline:2px solid var(--focus-ring,#13b994);outline-offset:2px}
+.camera-care-strip-row{display:flex;gap:10px;margin-top:10px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+.camera-care-strip-row::-webkit-scrollbar{display:none}
+.camera-care-card{display:flex;flex-direction:column;gap:2px;flex:1 1 0;min-width:96px;max-width:180px;border:0;background:transparent;padding:0;text-align:left;font-family:inherit;cursor:pointer;color:inherit}
+.camera-care-card:disabled{cursor:default;opacity:.5}
+.camera-care-card:focus-visible{outline:2px solid var(--focus-ring,#13b994);outline-offset:2px;border-radius:10px}
+.camera-care-card-thumb{position:relative;display:block;width:100%;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:var(--control-thumb,#111)}
+.camera-care-card-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.camera-care-card-thumb img:not([src]){visibility:hidden}
+.camera-care-card-duration{position:absolute;right:5px;bottom:5px;padding:0 4px;border-radius:4px;background:#000000a6;color:#fff;font-size:10px;line-height:16px;font-weight:600;letter-spacing:.2px}
+.camera-care-card-kind{margin-top:7px;font-size:13px;line-height:18px;font-weight:600;color:var(--text-primary,#222);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.camera-care-card-time{font-size:12px;line-height:16px;color:var(--text-secondary,#999)}
+.camera-care-card.selected .camera-care-card-kind{color:#35c8c7}
+.camera-care-strip-empty{margin:10px 0 2px;font-size:12px;line-height:18px;color:var(--text-secondary,#999)}
+.camera-care-strip-empty[hidden]{display:none}
+:is([data-camera-view=playback],[data-camera-view=care]) .camera-care-strip{display:none}
+@media(max-width:420px){.camera-care-strip{margin:12px 10px 0;padding:10px 12px 12px}.camera-care-card{min-width:88px}}

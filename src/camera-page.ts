@@ -22,7 +22,7 @@ import{CameraAudio}from './camera-audio';
 import{CameraBrowser}from './camera-browser';
 import {cameraDate} from './camera-time';
 import{CameraCare,type CareEvent}from './camera-care';
-import{rememberCameraQuality,rememberedCameraQuality,cameraQualityOptions,cameraQualityButtonLabel,type CameraQualitySizes}from './camera-quality';
+import{CameraCareStrip}from './ui/camera-care-strip';import{rememberCameraQuality,rememberedCameraQuality,cameraQualityOptions,cameraQualityButtonLabel,type CameraQualitySizes}from './camera-quality';
 import {CameraQualityReadings} from './camera-quality-readings';
 import {cameraIcon,cameraTool as tool,cameraReplaySeek,cameraReplayTimeline,layoutCameraLenses,paintReplayPause,paintReplayRate,renderCameraQualityDialog} from './ui/camera-control-view';
 import{isCloudDoorbell}from './doorbell';
@@ -84,6 +84,7 @@ export class CameraPlayer{
  private playbackButton=button('回看','camera-playback-entry',()=>{void this.openPlayback();},'play');
  private careButton=button('看家助手','camera-care-entry camera-playback-entry',()=>{void this.openCare();},'shield');
  private qualityPanel=element('div','camera-quality-modal');private ptzPanel=element('div','camera-ptz-panel');private browser=new CameraBrowser((clip,offset)=>{void this.selectClip(clip,offset);},album=>this.albumChanged(album),()=>this.clearPlayback(),clips=>this.loadAlbumThumbnails(clips));private playbackPanel=this.browser.root;private care=new CameraCare(date=>{void this.openCare(date);},event=>{void this.playCare(event);},(c,date,id)=>this.source.cameraCareThumbnail(c,date,id));private carePanel=this.care.root;private careEpoch=0;private careDate='';private cloudEvent?:CareEvent;
+ private careStrip=new CameraCareStrip(event=>this.playStripEvent(event),()=>{void this.openCare();},(c,date,id)=>this.source.cameraCareThumbnail(c,date,id));private careStripKey='';private careStripEpoch=0;
  private albumAbort?:AbortController;private albumTask?:Promise<void>;private albumRestore?:{clip:CameraClip;offset:number;speed:number;paused:boolean};private pendingClip?:{clip:CameraClip;offset:number;speed:number;paused:boolean};private clipTask?:Promise<void>;private albumRate?:number;private clipSelection=0;private previewFrame?:{key:string;resolve:()=>void};
  private cloudSequence=new CloudVideoSequence(this.video,message=>this.cloudFailure(message),waiting=>this.setState(waiting?'decoder-wait':'waiting-frame',waiting?DECODER_WAITING:'等待画面…'));private cloudControls=new CloudVideoControls(this.video,this.viewport,message=>{this.setMessage(message);},async()=>{if(this.context&&this.cloudEvent)return this.source.saveCloudVideo(this.context,this.careDate,this.cloudEvent.id);},this.cloudSequence,message=>this.cloudFailure(message));
  private headerTitle=element('div','device-page-title');private browserView:CameraView='live';
@@ -123,7 +124,7 @@ export class CameraPlayer{
   const rate=this.rateButton;this.renderRate();
   this.renderPlaybackToggle();this.viewport.append(this.playbackPause,cameraReplayTimeline(this.seek,this.replayShot,replayRecord,rate,this.replaySound,this.replayFullscreen));
   this.viewport.append(this.cloudControls.root,this.cloudControls.top);
-  this.qualityHost=page;page.append(element('header','device-page-header',backButton,this.headerTitle),element('div','device-page-scroll device-controls-region',element('div','camera-live-card',this.lensDeck,tools),this.ptzPanel,element('div','camera-page-footer',this.playbackButton,this.careButton),this.playbackPanel,this.carePanel),this.qualityPanel);this.stage.append(page);
+  this.qualityHost=page;page.append(element('header','device-page-header',backButton,this.headerTitle),element('div','device-page-scroll device-controls-region',element('div','camera-live-card',this.lensDeck,tools),this.ptzPanel,this.careStrip.root,element('div','camera-page-footer',this.playbackButton,this.careButton),this.playbackPanel,this.carePanel),this.qualityPanel);this.stage.append(page);
   this.video.addEventListener('loadedmetadata',()=>this.updateVideoAspect());
   for(const event of ['play','pause'])this.video.addEventListener(event,()=>{if(!this.operation)this.syncCloudSelection();});
 
@@ -172,7 +173,7 @@ export class CameraPlayer{
  private toggleLensFullscreen(viewport:HTMLElement):void{void(document.fullscreenElement===viewport?document.exitFullscreen():viewport.requestFullscreen()).catch(e=>this.showError(e));}
  private leaveLensFullscreen():void{const current=document.fullscreenElement;if(current&&(current===this.viewport||current===this.secondary?.viewport))void document.exitFullscreen().catch(()=>{});}
  screenshotPixels():string{return captureCameraLayout(this.lensDeck,this.secondary?[this.video,this.secondary.video]:[this.video]);}
- setMonitorPresentation(enabled:boolean):void{this.monitorPresentation=enabled;this.renderLenses();}
+ setMonitorPresentation(enabled:boolean):void{this.monitorPresentation=enabled;this.renderLenses();if(enabled){this.careStrip.clear();this.careStripKey='';}else this.refreshCareStrip();}
  /** Wall tiles may give each lens its own grid cell; then both lenses are shown side by side at equal size. */
  setSplitLenses(enabled:boolean):void{if(this.monitorSplit===enabled)return;this.monitorSplit=enabled;this.renderLenses();}
  get splitLenses():boolean{return this.monitorSplit;}
@@ -347,7 +348,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
  update(context:DeviceContext,device:Device,data:CameraPageData={}):HTMLElement{
   // Overlap the feature download with independent panel/feature reads. No stream is opened here.
   if(!sameContext(this.context,context))void loadVideoEngine().catch(()=>{});
-  const changed=!sameContext(this.context,context);if(changed){this.selectedLens=0;this.lensPreferenceKey='';++this.lensChoiceVersion;this.auxiliary=undefined;this.auxiliarySettling=false;this.auxiliaryBusy=false;++this.auxiliaryVersion;this.secondaryTools=undefined;this.qualityReturn=undefined;this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.activatePower(false);this.powerSnapshot=undefined;this.powerOps.reset();this.auxiliaryOps.reset();this.stop();this.care.clear();this.context={...context};this.model=device.model;this.thumbnailKey='';this.lastPower=undefined;this.externalError=undefined;this.features=undefined;this.featureLoad=undefined;this.autoAttempted=false;this.quality=this.source.monitor?'sd':rememberedCameraQuality(context,device.model);this.qualityReadings.bind(context,device.model);this.qualityReadings.reset(this.quality);this.primaryMediaKey=undefined;this.switchingMedia=false;this.clip=undefined;this.ptzPanel.hidden=this.qualityPanel.hidden=true;this.showView('live');this.setMessage('');
+  const changed=!sameContext(this.context,context);if(changed){this.selectedLens=0;this.lensPreferenceKey='';++this.lensChoiceVersion;this.auxiliary=undefined;this.auxiliarySettling=false;this.auxiliaryBusy=false;++this.auxiliaryVersion;this.secondaryTools=undefined;this.qualityReturn=undefined;this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.activatePower(false);this.powerSnapshot=undefined;this.powerOps.reset();this.auxiliaryOps.reset();this.stop();this.care.clear();this.careStrip.clear();this.careStripKey='';this.context={...context};this.model=device.model;this.thumbnailKey='';this.lastPower=undefined;this.externalError=undefined;this.features=undefined;this.featureLoad=undefined;this.autoAttempted=false;this.quality=this.source.monitor?'sd':rememberedCameraQuality(context,device.model);this.qualityReadings.bind(context,device.model);this.qualityReadings.reset(this.quality);this.primaryMediaKey=undefined;this.switchingMedia=false;this.clip=undefined;this.ptzPanel.hidden=this.qualityPanel.hidden=true;this.showView('live');this.setMessage('');
    void this.loadFeatures(context);
   }
   if(!this.mounted){window.addEventListener('blur',this.blur);document.addEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=true;}
@@ -497,7 +498,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
   this.player?.destroy();this.player=undefined;
   this.video.loop=false;this.video.removeAttribute('src');this.video.load();
  }
- dispose():void{this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.qualityReturn=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
+ dispose():void{this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.qualityReturn=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.careStrip.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
  private fail(message:string):void{this.cleanup();this.setState('error',message);this.failed();}
  private attachPlayer(epoch:number):void{
   this.releaseDecoder();const media=this.mediaEpoch;
@@ -785,7 +786,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
   catch(error){if(sameContext(context,this.context))this.showRecordingNotice(normalizeError(error).message);}
   finally{if(sameContext(context,this.context)&&session===this.session){if(!this.recording)this.recordingLens=undefined;this.operation=false;this.updateButtons();}}
  }
- applyFeatures(features:CameraFeatures):void{if(JSON.stringify(this.features)===JSON.stringify(features))return;if(!features.talk&&(this.talking||this.talkPending))void this.endTalk();this.features=features;this.configureLenses();if(!features.qualities.some(q=>q.id===this.quality)){this.quality='auto';this.qualityReadings.reset(this.quality);}this.renderQuality();this.updateButtons();}
+ applyFeatures(features:CameraFeatures):void{if(JSON.stringify(this.features)===JSON.stringify(features))return;if(!features.talk&&(this.talking||this.talkPending))void this.endTalk();this.features=features;this.configureLenses();if(!features.qualities.some(q=>q.id===this.quality)){this.quality='auto';this.qualityReadings.reset(this.quality);}this.renderQuality();this.updateButtons();this.refreshCareStrip();}
  private renderQuality():void{
   this.qualityButton.setAttribute('aria-busy',String(this.qualityOps.pendingCount>0));
   const lens=this.qualityReturn&&this.secondaryTools?.root.contains(this.qualityReturn)?this.secondary?.lensId??0:0;
@@ -806,6 +807,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
   if(view==='live'){
    if(this.nameBlock.parentElement!==this.headerTitle)this.headerTitle.replaceChildren(this.nameBlock);
   }else this.headerTitle.replaceChildren(element('span','',view==='playback'?'microSD卡':'看家助手'));
+  if(view==='live'){this.careStrip.setVisible(true);this.refreshCareStrip();}else this.careStrip.setVisible(false);
   this.renderLenses();
  }
  private async openPlayback():Promise<void>{
@@ -829,6 +831,24 @@ private ensureSecondary(lensId?:number,label?:string):void{
   if(!this.session)await this.start();
   if(this.browserView==='playback'&&sameContext(context,this.context))await this.openPlayback();
  }
+ /** Mobile puts the newest clips right under the live picture. The strip exists
+  * only for a real page — never for a wall tile — and only when the account's
+  * care assistant is available. */
+ private refreshCareStrip(force=false):void{
+  const context=this.context;
+  if(!context||!this.online||this.features?.care!==true||this.monitorPresentation||this.browserView!=='live'||this.recordingOrTalking||!!this.data.loading){this.careStrip.clear();this.careStripKey='';return;}
+  const date=cameraDate(Date.now()/1000),key=JSON.stringify([context.homeId,context.generation,context.did,date]);
+  if(!force&&key===this.careStripKey)return;
+  this.careStripKey=key;
+  const attempt=++this.careStripEpoch;
+  void this.source.cameraCare(context,date).then(report=>{
+   if(attempt!==this.careStripEpoch||!sameContext(context,this.context))return;
+   this.careStrip.update(context,date,report.events);this.careStrip.setVisible(this.browserView==='live');
+  }).catch(()=>{if(attempt===this.careStripEpoch)this.careStrip.clear();});
+ }
+ /** A card in the strip opens the event browser on today's list and starts that
+  * clip, which is the same path a tap on a list row takes. */
+ private playStripEvent(event:CareEvent):void{void this.openCare().then(()=>this.playCare(event));}
  private async openCare(date=cameraDate(Date.now()/1000)):Promise<void>{
   if(!this.context||!this.features?.care||this.recordingOrTalking)return;
   const context={...this.context};

@@ -14,7 +14,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 pub mod portable;
 pub mod result;
-const REPOSITORY: &str = "ALittlePandaMan/mijia-desktop";
+const REPOSITORY: &str = "chuYL666/mijia-win";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Serialize)]

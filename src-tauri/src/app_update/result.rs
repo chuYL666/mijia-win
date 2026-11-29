@@ -81,13 +81,13 @@ pub fn acknowledge_app_update(id: String) -> Result<()> {
 }
 #[tauri::command]
 pub fn open_app_release_notes() -> Result<()> {
-    open_project_url("https://github.com/ALittlePandaMan/mijia-desktop/releases")
+    open_project_url("https://github.com/chuYL666/mijia-win/releases")
 }
 #[tauri::command]
 pub fn open_app_project(page: String) -> Result<()> {
     open_project_url(match page.as_str() {
-        "github" => "https://github.com/ALittlePandaMan/mijia-desktop",
-        "issues" => "https://github.com/ALittlePandaMan/mijia-desktop/issues",
+        "github" => "https://github.com/chuYL666/mijia-win",
+        "issues" => "https://github.com/chuYL666/mijia-win/issues",
         _ => return Err(issue("无效的项目链接。")),
     })
 }
