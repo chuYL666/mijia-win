@@ -20,7 +20,7 @@ if(!existing){
  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'mijia-release-'));
  try{
   const filename=path.join(temporary,'notes.md');
-  fs.writeFileSync(filename,'## '+notes.trim().replaceAll('(docs/PLATFORMS.md)',`(https://github.com/ALittlePandaMan/mijia-desktop/blob/${commit||tag}/docs/PLATFORMS.md)`)+'\n');
+  fs.writeFileSync(filename,'## '+notes.trim().replaceAll('(docs/PLATFORMS.md)',`(https://github.com/chuYL666/mijia-win/blob/${commit||tag}/docs/PLATFORMS.md)`)+'\n');
   execFileSync('gh',['release','create',tag,'--verify-tag','--draft','--title',`米家Desktop ${tag}`,'--notes-file',filename,...(prerelease?['--prerelease']:[])],{stdio:'inherit'});
  }finally{fs.rmSync(temporary,{recursive:true,force:true});}
 }

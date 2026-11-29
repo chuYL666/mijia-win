@@ -3,15 +3,15 @@
 <p align="center">在 Windows 上控制米家设备、固定桌面卡片、查看多路监控。</p>
 
 <p align="center">
-  <a href="https://github.com/ALittlePandaMan/mijia-desktop/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/ALittlePandaMan/mijia-desktop?style=for-the-badge&amp;label=release&amp;color=2563eb"></a>
-  <a href="https://github.com/ALittlePandaMan/mijia-desktop/releases"><img alt="累计下载量" src="https://img.shields.io/github/downloads/ALittlePandaMan/mijia-desktop/total?style=for-the-badge&amp;label=downloads&amp;color=0e7490"></a>
+  <a href="https://github.com/chuYL666/mijia-win/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/chuYL666/mijia-win?style=for-the-badge&amp;label=release&amp;color=2563eb"></a>
+  <a href="https://github.com/chuYL666/mijia-win/releases"><img alt="累计下载量" src="https://img.shields.io/github/downloads/chuYL666/mijia-win/total?style=for-the-badge&amp;label=downloads&amp;color=0e7490"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ALittlePandaMan/mijia-desktop/releases/latest"><strong>下载 Windows 版</strong></a> ·
-  <a href="https://alittlepandaman.github.io/mijia-desktop/">官网</a> ·
+  <a href="https://github.com/chuYL666/mijia-win/releases/latest"><strong>下载 Windows 版</strong></a> ·
+  <a href="https://chuyl666.github.io/mijia-win/">官网</a> ·
   <a href="docs/MCP.md">MCP 指南</a> ·
-  <a href="https://github.com/ALittlePandaMan/mijia-desktop/issues">反馈</a>
+  <a href="https://github.com/chuYL666/mijia-win/issues">反馈</a>
 </p>
 
 > [!NOTE]
@@ -34,10 +34,9 @@
 
 ## 下载与使用
 
-发布页提供 Windows x64 安装版与便携版。[最新 Release](https://github.com/ALittlePandaMan/mijia-desktop/releases/latest)
+发布页提供 Windows x64 便携版。[最新 Release](https://github.com/chuYL666/mijia-win/releases/latest)
 
-- **安装版**（`.exe`）运行安装程序，缺少 WebView2 时会引导安装。
-- **便携版**（`.zip`）完整解压，再运行目录中的 `mijia-desktop.exe`。
+- **便携版**（`.zip`）完整解压，再运行目录中的 `mijia-desktop.exe`；也可双击包内「更新米家Desktop.cmd」一键更新。
 
 用手机上的米家 App 扫码确认登录，再选择家庭。设备功能取决于型号、固件和账号权限。[平台支持与数据说明](docs/PLATFORMS.md) · [应用内更新](docs/APP_UPDATES.md)
 
@@ -45,19 +44,19 @@
 
 ## 从源码运行
 
-[![构建状态](https://github.com/ALittlePandaMan/mijia-desktop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ALittlePandaMan/mijia-desktop/actions/workflows/ci.yml)
+[![构建状态](https://github.com/chuYL666/mijia-win/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/chuYL666/mijia-win/actions/workflows/ci.yml)
 
 客户端基于 Tauri 2、Rust 和 TypeScript。安装 Git、Node.js、Rust 及 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)后，运行以下命令启动开发客户端。
 
 ```bash
-git clone https://github.com/ALittlePandaMan/mijia-desktop.git
-cd mijia-desktop
+git clone https://github.com/chuYL666/mijia-win.git
+cd mijia-win
 npm ci
 npm run tauri -- dev
 ```
 
 ## 反馈与许可
 
-查看 [更新日志](CHANGELOG.md)，或在 [GitHub Issues](https://github.com/ALittlePandaMan/mijia-desktop/issues) 提交版本号、系统版本和脱敏后的复现步骤。
+查看 [更新日志](CHANGELOG.md)，或在 [GitHub Issues](https://github.com/chuYL666/mijia-win/issues) 提交版本号、系统版本和脱敏后的复现步骤。
 
 米家 Desktop 是独立第三方客户端，与小米或米家无隶属关系。原创代码采用 [MIT 许可](LICENSE)。第三方素材、字体及依赖遵循各自许可，详见 [第三方声明](docs/THIRD_PARTY_NOTICES.md)。

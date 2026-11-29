@@ -28,4 +28,4 @@ Windows 用户数据目录为 `%LOCALAPPDATA%/io.mijiadesktop.client`。账号�
 
 CI 运行前端、Rust、浏览器 Mock、文档、能力及源码检查，所有自动化设备写入使用模拟传输。模拟测试不替代原生 Windows 鼠标、混合 DPI、多屏热插拔、各型号音视频和真实设备行为验收。
 
-安装升级失败恢复、跨版本更新流程及未完成的真实设备／混合 DPI 场景不宣称已经通过。后续问题请在 [GitHub Issues](https://github.com/ALittlePandaMan/mijia-desktop/issues) 提供版本、系统和脱敏复现步骤，勿附账号令牌、密钥或家庭画面。
+安装升级失败恢复、跨版本更新流程及未完成的真实设备／混合 DPI 场景不宣称已经通过。后续问题请在 [GitHub Issues](https://github.com/chuYL666/mijia-win/issues) 提供版本、系统和脱敏复现步骤，勿附账号令牌、密钥或家庭画面。

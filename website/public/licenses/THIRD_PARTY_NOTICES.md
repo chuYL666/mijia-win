@@ -2,7 +2,7 @@
 
 原创宣传页与演示协调代码属于本项目。产品品牌及第三方素材不因本项目的代码许可获得额外授权；本项目与小米或米家没有隶属或背书关系。
 
-- **桌面 UI**：来自 [mijia-desktop](https://github.com/ALittlePandaMan/mijia-desktop)，源码快照及逐文件哈希见 `demo/desktop/provenance.json`，原创代码许可见 `demo/desktop/LICENSE`。
+- **桌面 UI**：来自本项目 [mijia-win](https://github.com/chuYL666/mijia-win)，源码快照及逐文件哈希见 `demo/desktop/provenance.json`，原创代码许可见 `demo/desktop/LICENSE`。
 - **米家静态视觉资源**：保留原始静态图标，不导入或执行厂商插件。权利说明见 `demo/desktop/licenses/mijia-assets/NOTICE.txt`；打包清单以快照为准。
 - **蓝色应用标识**：同步桌面项目的 `#3A83F7` 品牌展示变体，原始标志内嵌于 512px SVG 母版，来源及哈希见 `public/brand-icon-provenance.json`。换色不改变米家标志的原有权利归属，设备产品素材不作修改。
 - **产品图标**：来自米家公开产品目录，原始 PNG、来源与哈希见 `public/devices/provenance.json`，仍归各自权利人所有。浏览器只加载本地副本，不登录小米账号。

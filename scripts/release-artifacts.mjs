@@ -23,7 +23,7 @@ const platformsForUpdate={};
 for(const [index,file] of packages.entries()){
  const signature=fs.readFileSync(path.join(output,file+'.sig'),'utf8').trim();
  verifyUpdateSignature(path.join(output,file),signature,version);
- platformsForUpdate[index===0?'windows-x86_64':'windows-x86_64-portable']={url:`https://github.com/ALittlePandaMan/mijia-desktop/releases/download/v${version}/${file}`,signature};
+ platformsForUpdate[index===0?'windows-x86_64':'windows-x86_64-portable']={url:`https://github.com/chuYL666/mijia-win/releases/download/v${version}/${file}`,signature};
 }
 const changelog=fs.readFileSync('CHANGELOG.md','utf8');
 const notes=changelog.split(/^## /m).find(section=>section.startsWith(version)||section.startsWith(`[${version}]`))?.trim().slice(0,16000)??`米家Desktop ${version}`;

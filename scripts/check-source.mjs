@@ -4,7 +4,23 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 const root = process.cwd(), errors = [];
-const listed = args => execFileSync('git', ['ls-files', '-z', ...args], {encoding: 'utf8', maxBuffer: 20_000_000}).split('\0').filter(Boolean);
+// 本地工作区不保留 .git（源码通过 REST 推送），此时改用等价的文件系统快照；
+// 排除项与 .gitignore 中已忽略的构建产物保持一致。
+const IGNORE_DIRS = new Set(['node_modules','.git','dist','target','.workbuddy','output','out','.next','artifacts','release-assets','research','deliverables','.tools','.cache','__pycache__','test-results','playwright-report']);
+const IGNORE_PATHS = ['website/demo/desktop','website/public/demo','src-tauri/gen','src-tauri/media-decoder','src-tauri/examples'];
+const IGNORE_FILE = /(?:^|\/)(?:\.env(?:\.|$)|next-env\.d\.ts$)|(?:\.(?:zip|exe|dll|pdb|log|tsbuildinfo|pfx|p12|key|pem|dpapi|apk|mp4|mobileprovision)$)/i;
+function walkFiles(dir, prefix, out){
+  for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) { if (!IGNORE_DIRS.has(entry.name)) walkFiles(path.join(dir,entry.name), rel, out); continue; }
+    if (!entry.isFile() || IGNORE_PATHS.some(p=>rel===p||rel.startsWith(p+'/')) || IGNORE_FILE.test(rel)) continue;
+    out.push(rel);
+  }
+}
+const hasGit = (()=>{try{execFileSync('git',['rev-parse','--git-dir'],{encoding:'utf8',stdio:['ignore','pipe','ignore']});return true;}catch{return false;}})();
+const listed = args => hasGit
+  ? execFileSync('git', ['ls-files', '-z', ...args], {encoding: 'utf8', maxBuffer: 20_000_000}).split('\0').filter(Boolean)
+  : (args.includes('--deleted') ? [] : (()=>{const out=[];walkFiles(root,'',out);return out;})());
 // The distributable worktree excludes intentional deletions before Git staging.
 // References to a deleted module or fixture are still checked below.
 const deleted = new Set(listed(['--deleted']));

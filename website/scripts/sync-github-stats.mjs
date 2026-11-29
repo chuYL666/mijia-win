@@ -64,7 +64,7 @@ for (const release of releases) {
   if (!windows) continue;
   for (const asset of release.assets) {
     const url = asset?.browser_download_url;
-    if (typeof url !== 'string' || (url !== windows.installer && url !== windows.portable)) continue;
+    if (typeof url !== 'string' || url !== windows.portable) continue;
     if (!Number.isSafeInteger(asset.id) || !Number.isSafeInteger(asset.download_count) || asset.download_count < 0) {
       throw new Error('Invalid package download count');
     }

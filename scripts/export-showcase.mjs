@@ -29,6 +29,8 @@ function visit(relative){
 }
 for(const entry of entries)visit(entry);
 for(const license of ['LICENSE','docs/THIRD_PARTY_NOTICES.md','licenses/mijia-assets/NOTICE.txt','licenses/fonts/MiSans/LICENSE.zh-CN.txt','licenses/fonts/MiSans/provenance.json','src/assets/mijia/library-manifest.json','licenses/npm/echarts-6.1.0/LICENSE','licenses/npm/echarts-6.1.0/NOTICE','licenses/npm/zrender-6.1.0/LICENSE'])if(fs.existsSync(path.join(root,license)))visit(license);
-const commit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
-fs.writeFileSync(path.join(target,'provenance.json'),JSON.stringify({repository:'https://github.com/ALittlePandaMan/mijia-desktop',baseCommit:commit,workingTreeSnapshot:true,entries,files:files.sort((a,b)=>a.path.localeCompare(b.path))},null,2)+'\n');
+// 本地工作区不保留 .git（源码通过 REST 推送），此时退回工作区快照标记；CI 中仍使用真实 commit。
+let commit='working-tree';
+try{commit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()||commit;}catch{/* no git metadata */}
+fs.writeFileSync(path.join(target,'provenance.json'),JSON.stringify({repository:'https://github.com/chuYL666/mijia-win',baseCommit:commit,workingTreeSnapshot:true,entries,files:files.sort((a,b)=>a.path.localeCompare(b.path))},null,2)+'\n');
 console.log(`Exported ${files.length} source, style, asset, and license files.`);

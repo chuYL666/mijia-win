@@ -55,7 +55,7 @@ jobs:
       run:
         working-directory: website
     env:
-      NEXT_PUBLIC_SITE_BASE_PATH: /mijia-desktop
+      NEXT_PUBLIC_SITE_BASE_PATH: /mijia-win
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

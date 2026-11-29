@@ -1,6 +1,6 @@
 # 米家Desktop 宣传页
 
-[项目网站与交互演示](https://alittlepandaman.github.io/mijia-desktop/)使用 Next.js 静态导出。这里维护首页、MCP 介绍、设备界面演示和监控示例。设备演示使用模拟数据，监控演示使用与[主项目 README](../README.md#多路摄像机监控)相同的四幅合成场景。
+[项目网站与交互演示](https://chuyl666.github.io/mijia-win/)使用 Next.js 静态导出。这里维护首页、MCP 介绍、设备界面演示和监控示例。设备演示使用模拟数据，监控演示使用与[主项目 README](../README.md#多路摄像机监控)相同的四幅合成场景。
 
 ## 本地开发
 
@@ -17,11 +17,11 @@
     npm run demo:cards:check
     npm run preview
 
-要验证 Pages 子路径，为构建及静态检查设置 NEXT_PUBLIC_SITE_BASE_PATH=/mijia-desktop，然后运行 npm run preview -- --base /mijia-desktop/。静态产物位于 out。
+要验证 Pages 子路径，为构建及静态检查设置 NEXT_PUBLIC_SITE_BASE_PATH=/mijia-win，然后运行 npm run preview -- --base /mijia-win/。静态产物位于 out。
 
 ## 发布与素材
 
-Website 工作流在 PR 中执行检查，合并到 main 后发布到 GitHub Pages。正式版发布工作流完成后自动刷新网站，手动发布或编辑 GitHub Release 也会排队刷新。站点每日重建，采集 GitHub 星标和正式版 Windows 安装包、便携包的累计下载次数。
+Website 工作流在 PR 中执行检查，合并到 main 后发布到 GitHub Pages。正式版发布工作流完成后自动刷新网站，手动发布或编辑 GitHub Release 也会排队刷新。站点每日重建，采集 GitHub 星标和正式版便携包的累计下载次数。
 
 下载区在静态页面中提供发布构建时的版本与下载链接，浏览器加载后向 GitHub 查询当前最新正式版。可用 `npm run stats:sync` 更新源码中的回退快照。网盘入口位于 `app/promo.tsx` 的下载区，各网盘文件由维护者更新。
 

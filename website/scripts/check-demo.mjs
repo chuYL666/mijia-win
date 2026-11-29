@@ -91,23 +91,23 @@ assert.ok(downloadSection.includes('提取码') && downloadSection.includes('4w9
 
 const snapshot = JSON.parse(fs.readFileSync('data/github-stats.json', 'utf8')).latestRelease;
 const releasePage = snapshot ? `${releasesPage}/tag/${snapshot.tag}` : latestReleasePage;
-assert.ok(downloadSection.includes(`href="${snapshot?.installer ?? releasePage}"`), 'Initial installer link uses the release snapshot');
+assert.ok(downloadSection.includes(`href="${snapshot?.portable ?? releasePage}"`), 'Initial portable link uses the release snapshot');
 if (snapshot?.portable) assert.ok(downloadSection.includes(`href="${snapshot.portable}"`), 'Portable download is available before hydration');
 
 const tag = 'v0.2.0';
-const assets = ['setup.exe', 'portable.zip'].map(suffix => {
- const name = `mijia-desktop-${tag}-windows-x64-${suffix}`;
- return { name, state: 'uploaded', browser_download_url: `${releasesPage}/download/${tag}/${name}` };
-});
-const release = { tag_name: tag, draft: false, prerelease: false, assets };
-const [installer, portable] = assets;
-assert.deepEqual(windowsRelease(release), { tag, installer: installer.browser_download_url, portable: portable.browser_download_url });
+const name = `mijia-desktop-0.2.0-portable.zip`;
+const portable = { name, state: 'uploaded', browser_download_url: `${releasesPage}/download/${tag}/${name}` };
+const release = { tag_name: tag, draft: false, prerelease: false, assets: [portable] };
+assert.deepEqual(windowsRelease(release), { tag, portable: portable.browser_download_url });
 assert.equal(windowsRelease({ ...release, draft: true }), null);
 assert.equal(windowsRelease({ ...release, prerelease: true }), null);
 assert.deepEqual(windowsRelease({ ...release, assets: [
- { ...installer, browser_download_url: installer.browser_download_url.replace('/download/v0.2.0/', '/download/v0.1.0/') },
- { ...portable, state: 'open' },
-] }), { tag, installer: null, portable: null });
+ { ...portable, browser_download_url: portable.browser_download_url.replace('/download/v0.2.0/', '/download/v0.1.0/') },
+] }), { tag, portable: null });
+assert.deepEqual(windowsRelease({ ...release, assets: [{ ...portable, state: 'open' }] }), { tag, portable: null });
+assert.deepEqual(windowsRelease({ ...release, assets: [
+ { name: `mijia-desktop-${tag}-windows-x64-portable.zip`, state: 'uploaded', browser_download_url: `${releasesPage}/download/${tag}/mijia-desktop-${tag}-windows-x64-portable.zip` },
+] }), { tag, portable: null });
 for(const asset of ['demo/index.html','demo/fonts/MiSansVF.ttf','app-icon-blue.svg','licenses/THIRD_PARTY_NOTICES.md','_next/static/']){
  if(!page.includes(base+'/'+asset))throw Error('Missing Pages asset URL: '+asset);
 }

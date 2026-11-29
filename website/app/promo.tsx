@@ -98,9 +98,9 @@ function Downloads({release}:{release:WindowsRelease|null}){
   <section className="download-section" id="download" aria-labelledby="download-title">
    <div className="shell download-content" data-reveal="download">
     <h2 id="download-title">下载米家Desktop</h2>
-    <p className="download-description">安装后，用小米账号扫码登录，即可在电脑上管理米家设备。</p>
+    <p className="download-description">解压后运行，用小米账号扫码登录，即可在电脑上管理米家设备。</p>
     <div className="download-actions">
-     <a className="button download-primary" href={release?.installer??releasePage}><Icon name="download"/>下载 Windows 版</a>
+     <a className="button download-primary" href={release?.portable??releasePage}><Icon name="download"/>下载 Windows 版</a>
      <a className="button download-secondary" href={repo} target="_blank" rel="noreferrer">查看源码<Icon name="arrow"/></a>
     </div>
     <div className="download-meta">
@@ -176,7 +176,7 @@ export default function Promo(){
    <div id="mobile-navigation" className="mobile-menu" aria-hidden={!menu} inert={!menu}><nav className="mobile-menu-nav shell" aria-label="移动导航">{navigation.map(item=><a className="mobile-menu-link" key={item.href} href={item.href} target={item.external?'_blank':undefined} rel={item.external?'noreferrer':undefined} onClick={()=>setMenu(false)}>{item.label}</a>)}<div className="mobile-menu-footer"><a className="button primary" href="#download" onClick={()=>setMenu(false)}><Icon name="download"/>免费下载</a><a className="mobile-menu-github" href={repo} target="_blank" rel="noreferrer" onClick={()=>setMenu(false)}><Icon name="github"/>查看源码</a></div></nav></div>
   </header>
   <main id="main" inert={menu}>
-   <section className="hero shell"><div className="hero-copy"><h1 className="hero-brand"><img src={siteAsset('app-icon-blue.svg')} width="52" height="52" alt=""/><span>米家Desktop</span></h1><p className="hero-tagline">在电脑上用米家，<br/>管理设备，查看多路监控。</p><div className="hero-actions"><a className="button primary" href={release?.installer??latestReleasePage}><Icon name="download"/>下载 Windows 版</a><a className="button secondary" href={docs} target="_blank" rel="noreferrer">使用指南<Icon name="arrow"/></a></div><div className="availability">Windows 10 / 11（x64）· 免费开源</div></div><div className="hero-product"><Preview instance="hero" mode="devices"/></div></section>
+   <section className="hero shell"><div className="hero-copy"><h1 className="hero-brand"><img src={siteAsset('app-icon-blue.svg')} width="52" height="52" alt=""/><span>米家Desktop</span></h1><p className="hero-tagline">在电脑上用米家，<br/>管理设备，查看多路监控。</p><div className="hero-actions"><a className="button primary" href={release?.portable??latestReleasePage}><Icon name="download"/>下载 Windows 版</a><a className="button secondary" href={docs} target="_blank" rel="noreferrer">使用指南<Icon name="arrow"/></a></div><div className="availability">Windows 10 / 11（x64）· 免费开源</div></div><div className="hero-product"><Preview instance="hero" mode="devices"/></div></section>
    <section className="features shell" id="features"><div className="section-heading" data-reveal="heading"><h2>功能亮点</h2><GithubStats/></div><div className="benefit-grid">{benefits.map(([icon,title,copy])=><article className="benefit-card" data-reveal="card" key={title}><span className="benefit-icon"><Icon name={icon}/></span><h3>{title}</h3><p>{copy}</p></article>)}</div></section>
    <section className="showcase-section shell" id="showcase"><div className="section-heading" data-reveal="heading"><h2>体验米家Desktop</h2></div><div className="mode-tabs" data-reveal="tabs" role="tablist" aria-label="交互演示模式">{([['devices','home','米家模式'],['monitor','grid','监控模式']] as const).map(([id,icon,label])=><button key={id} type="button" id={'tab-'+id} role="tab" aria-selected={mode===id} aria-controls="showcase-panel" tabIndex={mode===id?0:-1} onClick={()=>setMode(id)} onKeyDown={event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'devices':event.key==='End'?'monitor':mode==='devices'?'monitor':'devices';setMode(next);document.getElementById('tab-'+next)?.focus();}}}><Icon name={icon}/>{label}</button>)}</div><div id="showcase-panel" data-reveal="preview" role="tabpanel" aria-labelledby={'tab-'+mode}><Preview instance="showcase" mode={mode} onMode={setMode}/></div></section>
    {mcpSection}
@@ -188,7 +188,7 @@ export default function Promo(){
     <nav className="footer-column" aria-labelledby="footer-resources"><h3 id="footer-resources">使用帮助</h3><a href={docs} target="_blank" rel="noreferrer">使用指南</a><a href={repo+'/blob/main/docs/PLATFORMS.md'} target="_blank" rel="noreferrer">平台支持</a><a href={repo+'/blob/main/CHANGELOG.md'} target="_blank" rel="noreferrer">更新日志</a><a href={siteAsset('licenses/THIRD_PARTY_NOTICES.md')} target="_blank" rel="noreferrer">第三方说明</a></nav>
     <nav className="footer-column" aria-labelledby="footer-community"><h3 id="footer-community">开源社区</h3><a href={repo} target="_blank" rel="noreferrer">查看源码</a><a href={repo+'/pulls'} target="_blank" rel="noreferrer">参与贡献</a><a href={repo+'/issues'} target="_blank" rel="noreferrer">问题反馈</a></nav>
    </div>
-   <div className="footer-bottom"><div className="footer-legal"><p>© 2026 米家Desktop · 原创代码采用 <a href={repo+'/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT 协议</a></p></div><p className="footer-credit">开发者 <a href="https://github.com/ALittlePandaMan" target="_blank" rel="noreferrer">ALittlePandaMan</a></p></div>
+   <div className="footer-bottom"><div className="footer-legal"><p>© 2026 米家Desktop · 原创代码采用 <a href={repo+'/blob/main/LICENSE'} target="_blank" rel="noreferrer">MIT 协议</a></p></div><p className="footer-credit">开发者 <a href="https://github.com/chuYL666" target="_blank" rel="noreferrer">chuYL666</a></p></div>
   </div></footer>
  </div>;
 }
