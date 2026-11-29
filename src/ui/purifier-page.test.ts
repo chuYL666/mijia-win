@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {DevicePanel,Property,Service} from '../types';
-import {purifierFilters} from './purifier-page';
+import {purifierFilters,purifierUsage} from './purifier-page';
 import lx32 from '../../src-tauri/src/fixtures/purifier-panel.json';
 
 function property(siid:number,piid:number,name:string,unit:string,value:number,format='uint16'):Property{
@@ -51,5 +51,18 @@ describe('purifier filter cartridges',()=>{
   const panel=dualCartridge();
   panel.services=panel.services.filter(service=>service.name!=='filter');
   expect(purifierFilters(panel)).toEqual([]);
+ });
+});
+
+describe('purifier water usage',()=>{
+ it('reads the shipped usage counters and the RO lifetime flow',()=>{
+  const usage=purifierUsage(lx32 as unknown as DevicePanel);
+  expect([usage.output?.value,usage.duration?.value,usage.total?.value]).toEqual([853,18,2730]);
+  expect([usage.output?.unit,usage.duration?.unit]).toEqual([null,'seconds']);
+ });
+ it('stays empty when the firmware publishes no usage service',()=>{
+  const usage=purifierUsage(dualCartridge());
+  expect([usage.output,usage.duration,usage.total]).toEqual([undefined,undefined,undefined]);
+  expect(purifierUsage(undefined)).toEqual({});
  });
 });

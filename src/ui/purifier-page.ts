@@ -81,6 +81,40 @@ function purifierReadings(panel:DevicePanel|undefined):PurifierReadings{
  };
 }
 
+/** Usage readings come from the schema's own `water-use-details` service: this
+ * firmware reports the last production run (volume in mL and run time in
+ * seconds), not a daily total, so the card never claims a period. Total purified
+ * water is the RO cartridge's accumulated flow, which only it can carry. */
+export interface PurifierUsage { output?:Property; duration?:Property; total?:Property; }
+export function purifierUsage(panel:DevicePanel|undefined):PurifierUsage{
+ const services=detailServices(panel);
+ const details=services.filter(item=>item.name==='water-use-details');
+ const only=details.length===1?details[0]:undefined;
+ // The last filter service is the RO cartridge; its used flow is the water the
+ // membrane actually delivered.
+ const total=services
+  .filter(item=>item.name==='filter')
+  .sort((a,b)=>b.siid-a.siid)
+  .map(item=>numericProperty(item,'filter-used-flow'))
+  .find(item=>item!==undefined);
+ return {
+  output:only?numericProperty(only,'pure-water-output'):undefined,
+  duration:only?numericProperty(only,'water-production-time'):undefined,
+  total,
+ };
+}
+function usageValue(prop:Property|undefined,online:boolean):number|undefined{
+ const value=online?numericValue(prop):undefined;
+ return value!==undefined&&Number.isFinite(value)&&value>=0?value:undefined;
+}
+const litres=(ml:number):{text:string;unit:string}=>
+ ml>=1000?{text:(Math.round(ml/10)/100).toFixed(2).replace(/\.?0+$/,''),unit:'L'}:{text:String(Math.round(ml)),unit:'ml'};
+function duration(seconds:number):{text:string;unit:string}{
+ if(seconds<60)return{text:String(Math.round(seconds)),unit:'秒'};
+ if(seconds<3600)return{text:String(Math.round(seconds/60)),unit:'分钟'};
+ return{text:(Math.round(seconds/360)/10).toFixed(1),unit:'小时'};
+}
+
 function readingText(device:Device,property:Property|undefined):string{
  const value=device.online?numericValue(property):undefined;
  return value!=null&&Number.isFinite(value)?String(value):missingReadingText;
@@ -113,11 +147,39 @@ function filterSection(filters:PurifierFilter[],online:boolean):HTMLElement{
  return section;
 }
 
+/** Water usage card: purified volume and run time of the last production run
+ * plus the total the RO membrane has delivered so far. */
+function usageSection(usage:PurifierUsage,online:boolean):HTMLElement|undefined{
+ if(!usage.output&&!usage.duration&&!usage.total)return undefined;
+ const output=usageValue(usage.output,online);
+ const seconds=usageValue(usage.duration,online);
+ const total=usageValue(usage.total,online);
+ const section=element('section','purifier-usage');
+ section.append(element('h3','purifier-usage-title','用水详情'));
+ const grid=element('div','purifier-usage-grid');
+ const stat=(label:string,reading:{text:string;unit?:string}|undefined):HTMLElement=>{
+  const line=element('p',reading?'purifier-usage-value':'purifier-usage-value reading-unavailable');
+  if(reading){
+   line.append(element('span','purifier-usage-number',reading.text));
+   if(reading.unit)line.append(element('span','purifier-usage-unit',reading.unit));
+  }else line.append(missingReadingText);
+  return element('div','purifier-usage-stat',line,element('p','purifier-usage-label',label));
+ };
+ grid.append(
+  stat('本次出水量',output===undefined?undefined:litres(output)),
+  stat('制水时长',seconds===undefined?undefined:duration(seconds)),
+  stat('累计净水量',total===undefined?undefined:{text:String(Math.round(total)),unit:'L'}),
+ );
+ section.append(grid);
+ return section;
+}
+
 /** Desktop purifier is a status-only page. */
 export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;softener?:boolean}):HTMLElement{
  const readings=p.softener?{}:purifierReadings(p.panel);
  const {tds,raw,temperature}=readings;
  const filters=p.softener?[]:purifierFilters(p.panel);
+ const usage=p.softener?{}:purifierUsage(p.panel);
  const hardness=p.softener?waterHardness(p.device,p.panel):undefined;
  const report=!p.softener&&p.device.model==='xiaomi.waterpuri.lx32'&&!p.panel?.unsupportedReason?p.panel?.purifier:undefined;
  if(!p.softener&&!tds&&!raw&&!temperature&&!filters.length&&!report)return deviceUnavailablePage(p.device,p.back);
@@ -157,6 +219,8 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
    const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 50Q187.5 10 375 50T750 50Q937.5 10 1125 50T1500 50V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
   }
   hero.append(wave);body.append(hero);
+ const usageCard=usageSection(usage,p.device.online);
+ if(usageCard)body.append(usageCard);
  if(filters.length)body.append(filterSection(filters,p.device.online));
  return stage;
 }

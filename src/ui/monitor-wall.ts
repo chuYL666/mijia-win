@@ -21,6 +21,10 @@ export class MonitorWall {
  private selection?:WallSelection;
  private groupKey='';private order:string[]=[];private qualities=new Map<string,string>();private cellCounts=new Map<string,number>();
  private stalls=new Map<string,{count:number;at:number}>();
+ private stallTimes=new Map<string,number>();
+ private stateSince=new Map<string,{state:string;since:number}>();
+ private openedAt=0;private hygiene?:ReturnType<typeof setInterval>;
+ private restartTimer?:ReturnType<typeof setTimeout>;private lastRestart=0;private restartCooldown=15000;private restarts=0;
  private page=0;private pageCount=0;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
  private deferredRoster=false;
@@ -91,7 +95,8 @@ export class MonitorWall {
   this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
   this.observer.observe(this.root);
   if(this.key!==key){
-   this.leaveTileFullscreen();this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.stalls.clear();this.grid.replaceChildren();this.key=key;this.context={homeId:snapshot.homeId,generation:snapshot.generation,...scope};
+   this.leaveTileFullscreen();this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.stalls.clear();this.stallTimes.clear();this.stateSince.clear();this.grid.replaceChildren();this.key=key;this.context={homeId:snapshot.homeId,generation:snapshot.generation,...scope};
+   this.openedAt=Date.now();this.startHygiene();
    for(const device of devices)this.addTile(device);
    if(devices.length){
     for(const tile of this.tiles.values())tile.setResourcePaused(this.paused,this.presentationHidden);
@@ -174,7 +179,56 @@ export class MonitorWall {
  private updatePagination():void{
   this.pager.update(this.page,this.pageCount,this.paused||this.pageCount>=2&&!this.fullscreenTile&&this.pageBusy(),!!this.fullscreenTile);
  }
- private apply(rows:MonitorRow[]):void {if(!this.enabled)return;const generation=this.connection.generation;for(const row of rows){if(this.paused&&this.tiles.get(row.did)?.resourceIsPaused)continue;if(this.detail?.tile.device.did===row.did&&(row.revision!==this.detail.revision||['error','offline','closed'].includes(row.state)&&this.detail.tile.root.dataset.state!==row.state))this.closeDetail(true);this.tiles.get(row.did)?.update(row,generation);}this.resumeRoster();this.updatePagination();this.updateSplitMenu();}
+ private apply(rows:MonitorRow[]):void {if(!this.enabled)return;const generation=this.connection.generation,now=Date.now();for(const row of rows){if(this.paused&&this.tiles.get(row.did)?.resourceIsPaused)continue;if(this.detail?.tile.device.did===row.did&&(row.revision!==this.detail.revision||['error','offline','closed'].includes(row.state)&&this.detail.tile.root.dataset.state!==row.state))this.closeDetail(true);this.tiles.get(row.did)?.update(row,generation);
+  const since=this.stateSince.get(row.did);if(!since||since.state!==row.state)this.stateSince.set(row.did,{state:row.state,since:now});
+ }this.resumeRoster();this.updatePagination();this.updateSplitMenu();}
+ /** A tile that never leaves `connecting`/`waiting-frame` means the media group
+  * itself is wedged (the device keeps its stream, the backend keeps awaiting
+  * frames). Single-camera retries cannot repair that — only closing the group and
+  * building it again, which is what leaving and reopening the wall does. */
+ private startHygiene():void{
+  if(this.hygiene!==undefined)return;
+  this.hygiene=setInterval(()=>this.watchStalls(),5000);
+ }
+ private watchStalls():void{
+  if(!this.enabled||this.paused||this.detail||this.detailOpening||this.restartTimer!==undefined)return;
+  const now=Date.now();
+  if(!this.openedAt||now-this.openedAt<45000)return;
+  let stuck=false;
+  for(const [did,tile] of this.tiles){
+   const since=this.stateSince.get(did);
+   if(!since||(since.state!=='connecting'&&since.state!=='waiting-frame'))continue;
+   if(now-since.since<(tile.protectedWork?150000:45000))continue;
+   stuck=true;break;
+  }
+  // Nothing is wedged, so the next repair may again be as quick as a wall reopen.
+  if(!stuck){this.restartCooldown=15000;return;}
+  this.restart('stuck');
+ }
+ /** Exactly the repair a manual exit/reopen performs, without leaving the grid. */
+ private restart(reason:string):void{
+  if(!this.enabled||this.paused||!this.selection||this.restartTimer!==undefined)return;
+  const now=Date.now();
+  if(now-this.lastRestart<this.restartCooldown)return;
+  this.lastRestart=now;++this.restarts;this.root.dataset.restarts=String(this.restarts);
+  // A repair that keeps being needed (two cameras that really are offline) backs
+  // off instead of tearing the whole wall down every few seconds.
+  this.restartCooldown=Math.min(this.restartCooldown*2,120000);
+  console.warn('[monitor] rebuilding media group:',reason);
+  this.restartTimer=setTimeout(()=>{
+   this.restartTimer=undefined;
+   const plan=this.selection;
+   if(!plan||!this.enabled||this.paused)return;
+   this.closeSplitMenu();this.leaveTileFullscreen();void this.closeDetail(true);
+   // Stop the group first; the next create awaits that stop, so the device frees
+   // its stream before the roster is rebuilt from scratch.
+   this.connection.close();
+   for(const tile of this.tiles.values())tile.dispose();
+   this.tiles.clear();this.stalls.clear();this.stallTimes.clear();this.stateSince.clear();this.grid.replaceChildren();
+   this.key='';this.openedAt=0;this.page=0;
+   this.update(plan.snapshot,plan.excluded,plan.scope,plan.account);
+  },700);
+ }
  private toggleFullscreenInWall(tile:Tile):boolean{
   if(this.fullscreenTile?.tile===tile)return this.leaveTileFullscreen();
   // Keep the existing outer fullscreen owner when inspecting a single tile.
@@ -231,16 +285,20 @@ export class MonitorWall {
   const now=Date.now(),stall=this.stalls.get(did);
   const attempt=stall&&now-stall.at<180000?stall.count+1:1;
   this.stalls.set(did,{count:attempt,at:now});
-  // Three failed repairs in a row: the single stream is not the problem, the whole
-  // media group is, so recreate it exactly as reopening the wall would.
-  if(attempt>=3){this.stalls.delete(did);this.connection.rebuildGroup();return;}
+  this.stallTimes.set(did,now);
+  for(const [key,at] of this.stallTimes)if(now-at>60000)this.stallTimes.delete(key);
+  // Several cameras going dark at once is not a per-camera fault: the shared media
+  // group is wedged, so repair it the way a manual wall reopen would.
+  if(this.stallTimes.size>=2){this.stalls.delete(did);this.restart('multi-stall');return;}
+  // Repeated repairs that never hold: the single stream is not the problem either.
+  if(attempt>=3){this.stalls.delete(did);this.restart('stalled');return;}
   this.connection.retryStream(did);
   // Never yank a tile that owns a recording or a talk session.
   if(previous.protectedWork)return;
   if(this.detail?.tile===previous)this.closeDetail(true);
   if(this.fullscreenTile?.tile===previous)this.leaveTileFullscreen();
   const next=previous.root.nextSibling,device=previous.device;
-  previous.dispose();this.tiles.delete(did);
+  previous.dispose();this.tiles.delete(did);this.stateSince.delete(did);
   const tile=this.createTile(device);
   this.tiles.set(did,tile);this.grid.insertBefore(tile.root,next);
   tile.setResourcePaused(this.paused,this.presentationHidden);
@@ -299,6 +357,7 @@ export class MonitorWall {
   }else{
    for(const tile of this.tiles.values())tile.setResourcePaused(false,presentationHidden);
    this.connection.setPollingPaused(false);
+   this.openedAt=Date.now();
    this.resumeRoster();
    this.layout();
   }
@@ -309,6 +368,9 @@ export class MonitorWall {
  close():void {
   this.closeSplitMenu();this.leaveTileFullscreen();this.deferredRoster=false;
   if(this.layoutFrame!==undefined)cancelAnimationFrame(this.layoutFrame);this.layoutFrame=undefined;
+  if(this.hygiene!==undefined)clearInterval(this.hygiene);this.hygiene=undefined;
+  if(this.restartTimer!==undefined)clearTimeout(this.restartTimer);this.restartTimer=undefined;
+  this.stateSince.clear();this.stallTimes.clear();this.openedAt=0;this.restartCooldown=15000;
   this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
   if(this.hoverTimer!==undefined)clearTimeout(this.hoverTimer);this.hoverTimer=undefined;document.body.classList.remove('monitor-mode','monitor-controls-visible');
   this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pager.root.hidden=true;
