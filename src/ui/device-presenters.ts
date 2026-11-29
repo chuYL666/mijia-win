@@ -3,8 +3,8 @@ import {notice,type Notice} from './notice';
  * The host binds existing desktop behavior or an isolated browser simulation. */
 import type {Device,DevicePanel,Property,Json,DeviceContext,HomeSnapshot,SensorHistory,AppError,EnergyReport} from '../types';
 import {button,element} from './dom';
-import type {IconName} from '../icons';
-import {booleanValue,numericValue,findProperty,isReadableValue,climateBindings,climateChoiceIndex,climateChoiceLabel,fanModeLabel,lightGroupCounts,splitChildren,switchServices,panelLayout} from '../panel-layout';
+import {icon,type IconName} from '../icons';
+import {booleanValue,numericValue,findProperty,isReadableValue,climateBindings,climateChoiceIndex,climateChoiceLabel,controlReason,fanModeLabel,lightGroupCounts,splitChildren,switchServices,panelLayout} from '../panel-layout';
 import {capabilityCategory} from '../device-capabilities';
 import {missingReadingText,normalizeError,reportedValueText,sameContext} from '../logic';
 import {deviceChoiceLabel,deviceServiceLabel,deviceUnit} from '../device-labels';
@@ -112,30 +112,162 @@ function appendClimateMeter(host: DevicePresenterHost, view: HTMLElement, device
     hasHistory && host.energyLoading, !hasHistory));
 }
 
+/** Air conditioners follow the phone app's single-sheet layout: one large
+ * status readout, a mode chip, four round shortcuts and one card holding
+ * temperature, fan speed and the air-flow switches. Every control still writes
+ * through the same bound property path the card lists use. */
 export function renderAirConditionerPage(this: DevicePresenterHost, device: Device): HTMLElement {
     const core=climateBindings(this.panel,undefined,device.controlServiceId);
     const {on,mode,target,fan,indoor,horizontal,vertical}=core??{};
     const state = booleanValue(on);
     const value = numericValue(target);
-    const view = element('div', `air-conditioner-content${state !== true ? ' device-is-off' : ''}`);
-    const status = state === undefined ? undefined : state ? '开机' : '关机';
-    const indoorValue = numericValue(indoor);
-    const hero = element('div', 'air-conditioner-hero',
-      target ? element('div', 'air-conditioner-temperature', element('strong', value === undefined ? 'reading-unavailable' : '', String(value ?? missingReadingText)), value === undefined ? null : element('span', '', '℃')) : null,
-      status ? element('p', '', status) : null,
-      indoor ? element('p', '', '室内温度 ', indoorValue === undefined ? element('span', 'reading-unavailable', missingReadingText) : `${indoorValue}℃`) : null);
-    if(!core)hero.append(element('div','category-product',this.deviceArtwork(device,'',3,true)));
-    view.append(hero);
-    appendClimateMeter(this, view, device);
-    if(on)view.append(this.control({ name: 'Power', props: { property: on, label: '电源', openLabel: '开启', closeLabel: '关闭', className: 'air-conditioner-power' } }, device));
-    if(target)view.append(target.valueRange ? this.nativeTemperatureControl(target, device, state !== true) : this.nativeClimateChoices(target, '温度调节', device, state !== true));
-    if(mode?.valueList?.some(choice=>climateChoiceIndex(choice,'mode')>=0))view.append(this.nativeClimateChoices(mode, '模式', device, state !== true));
-    if(fan?.valueList?.some(choice=>climateChoiceIndex(choice,'fan')>=0))view.append(this.nativeClimateChoices(fan, '风速', device, state !== true));
-    for(const [property,label,glyph] of [[horizontal,'左右摆风','swing-horizontal'],[vertical,'上下摆风','swing-vertical']] as const){
-      if(property)view.append(this.control({name:'Power',props:{property,label,glyph,disabledReason:state!==true?'设备开启后可调节。':undefined}},device));
+    const view = element('div', `air-conditioner-content ac-page${state !== true ? ' device-is-off' : ''}`);
+    if(!core){
+      view.append(element('div','category-product',this.deviceArtwork(device,'',3,true)));
+      return view;
     }
+    const services=['air-conditioner','fan-control','enhance'];
+    const extras={
+      powerful:findProperty(this.panel,services,['powerful']),
+      favorite:findProperty(this.panel,services,['favorite-on']),
+      sleep:findProperty(this.panel,services,['sleep-mode']),
+      windSense:findProperty(this.panel,services,['wind-sensation']),
+    };
+    const roomValue = numericValue(indoor);
+
+    // Hero: the phone app shows "关机" as the headline and the target
+    // temperature once the unit runs, with the room reading underneath.
+    const display=element('div','ac-display');
+    if(on&&state===undefined)display.append(element('span','ac-display-text reading-unavailable',missingReadingText));
+    else if(state!==true)display.append(element('span','ac-display-text','关机'));
+    else if(target){
+      display.append(element('span','ac-display-number',value===undefined?missingReadingText:String(value)));
+      if(value!==undefined)display.append(element('span','ac-display-unit','℃'));
+    }
+    else display.append(element('span','ac-display-text','开机'));
+    const hero=element('section','ac-hero',display);
+    if(indoor)hero.append(element('p','ac-room','室内温度 ',
+      roomValue===undefined?element('span','reading-unavailable',missingReadingText):`${roomValue}℃`));
+    view.append(hero);
+
+    const chip=modeChip(this,device,mode);
+    if(chip)view.append(chip);
+
+    const shortcuts:[Property|undefined,string,IconName][] = [
+      [extras.sleep,'睡眠','moon'],[extras.favorite,'喜好','check'],[extras.powerful,'强劲','wind'],
+    ];
+    const actions=element('div','ac-actions');
+    if(on)actions.append(shortcut(this,device,on,'电源','power','ac-action-power','开机','关机'));
+    for(const [property,label,glyph] of shortcuts)if(property)actions.append(shortcut(this,device,property,label,glyph));
+    if(actions.childElementCount)view.append(actions);
+
+    const sheet=element('section','ac-sheet');
+    if(target){
+      const heading=element('header','ac-sheet-head',element('span','ac-sheet-title','温度'));
+      if(value!==undefined)heading.append(element('span','ac-sheet-divider','|'),element('span','ac-sheet-value',`${value}℃`));
+      const body=element('div','ac-temp');
+      if(target.valueRange)body.append(this.control({name:'Slider',props:{property:target,label:'温度',unit:'℃',style:'temperature'}},device));
+      else body.append(this.nativeClimateChoices(target,'温度调节',device,false));
+      sheet.append(heading,body);
+    }
+    if(fan)sheet.append(fanRow(this,device,fan));
+    const flows=element('div','ac-tiles');
+    for(const [property,label,glyph] of [[extras.windSense,'风感','wind'],[vertical,'上下风向','swing-vertical'],[horizontal,'左右风向','swing-horizontal']] as const){
+      if(property)flows.append(toggleTile(this,device,property,label,glyph));
+    }
+    if(flows.childElementCount)sheet.append(flows);
+    if(sheet.childElementCount)view.append(sheet);
+    appendClimateMeter(this, view, device);
     return view;
   }
+
+/** One round shortcut with its caption, bound as a Power control so the
+ * pressed state and pending readback come from the shared renderer. */
+function shortcut(host:DevicePresenterHost,device:Device,property:Property,label:string,glyph:IconName,className?:string,openLabel?:string,closeLabel?:string):HTMLElement{
+  const control=host.control({name:'Power',props:{property,label,glyph,compact:true,className,openLabel,closeLabel}},device);
+  return element('div','ac-action',control,element('span','ac-action-label',label));
+}
+
+const modeGlyphs:readonly IconName[]=['snowflake','sun','fan','droplet'];
+function modeIcon(description:string):IconName{
+  const rank=climateChoiceIndex({description,value:0},'mode');
+  return rank>=0?modeGlyphs[rank]:'snowflake';
+}
+
+/** The mode chip opens a short list instead of a full card, matching the phone
+ * app's single chip under the headline. */
+function modeChip(host:DevicePresenterHost,device:Device,mode:Property|undefined):HTMLElement|undefined{
+  const choices=mode?.valueList??[];
+  if(!mode||!choices.length)return;
+  const current=isReadableValue(mode)?choices.find(choice=>JSON.stringify(choice.value)===JSON.stringify(mode.value)):undefined;
+  const reason=controlReason(mode,device.online,host.controlBusy||host.panelIsCached);
+  const wrap=element('div','ac-chip-wrap');
+  const chip=button('',`ac-chip${current?'':' ac-chip-empty'}`,()=>{
+    const opening=menu.hidden;
+    menu.hidden=!opening;
+    // One outside click closes the list; the page re-renders often, so the
+    // listener is added per opening instead of living on the document.
+    if(opening)setTimeout(()=>document.addEventListener('click',()=>{menu.hidden=true;},{once:true,capture:true}),0);
+  },modeIcon(current?.description??''));
+  chip.append(element('span','ac-chip-label',current?climateChoiceLabel(current.description):'模式'),icon('chevron','ac-chip-chevron'));
+  chip.disabled=!!reason;
+  chip.setAttribute('aria-label',`模式：${current?climateChoiceLabel(current.description):'未知'}，点击切换`);
+  if(reason)chip.setAttribute('aria-description',reason);
+  const menu=element('div','ac-mode-menu');
+  menu.hidden=true;
+  for(const choice of choices){
+    const option=button('',`ac-mode-option${choice===current?' selected':''}`,()=>{
+      menu.hidden=true;
+      if(option.isConnected&&!reason)void host.setBoundProperty(mode,choice.value,device.did);
+    },modeIcon(choice.description));
+    option.append(element('span','ac-mode-option-label',climateChoiceLabel(choice.description)));
+    option.disabled=!!reason;
+    menu.append(option);
+  }
+  wrap.append(chip,menu);
+  return wrap;
+}
+
+/** Fan speed keeps the shared slider (enum levels map to positions) plus the
+ * phone app's "A" shortcut that jumps back to the automatic level. */
+function fanRow(host:DevicePresenterHost,device:Device,fan:Property):HTMLElement{
+  const row=element('div','ac-fan');
+  row.append(element('header','ac-sheet-head',element('span','ac-sheet-title','风速')));
+  const line=element('div','ac-fan-row');
+  line.append(host.control({name:'Slider',props:{property:fan,label:'风速',unit:'',discrete:!!fan.valueList,theme:'temperature',
+    choiceLabel:description=>climateChoiceLabel(description)}},device));
+  const auto=fan.valueList?.find(choice=>climateChoiceIndex(choice,'fan')===3);
+  if(auto){
+    const active=isReadableValue(fan)&&JSON.stringify(fan.value)===JSON.stringify(auto.value);
+    const reason=controlReason(fan,device.online,host.controlBusy||host.panelIsCached);
+    const control=button('A',`ac-fan-auto${active?' is-on':''}`,()=>{
+      if(control.isConnected&&!reason)void host.setBoundProperty(fan,auto.value,device.did);
+    });
+    control.disabled=!!reason;
+    control.setAttribute('aria-label','风速：自动');
+    control.setAttribute('aria-pressed',String(active));
+    line.append(control);
+  }
+  row.append(line);
+  return row;
+}
+
+/** Air-flow switches as one wide tile each: state is written on tap and the
+ * caption repeats it, so the tile reads like a switch rather than a menu. */
+function toggleTile(host:DevicePresenterHost,device:Device,property:Property,label:string,glyph:IconName):HTMLElement{
+  const state=booleanValue(property);
+  const reason=controlReason(property,device.online,host.controlBusy||host.panelIsCached);
+  const tile=button('',`ac-tile${state===true?' is-on':''}`,()=>{
+    if(!tile.isConnected||reason)return;
+    void host.setBoundProperty(property,state!==true,device.did);
+  },glyph);
+  tile.append(element('span','ac-tile-label',label),
+    element('span','ac-tile-state',state===undefined?missingReadingText:state?'开启':'关闭'));
+  tile.disabled=!!reason;
+  tile.setAttribute('aria-label',`${label}：${state===undefined?'未知':state?'开启':'关闭'}`);
+  if(reason)tile.setAttribute('aria-description',reason);
+  return tile;
+}
 
 export function renderAirPurifierPage(this:DevicePresenterHost,device:Device):HTMLElement {
   const view=element('div','category-page-content device-controls-region');

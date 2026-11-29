@@ -614,11 +614,90 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 /* lemesh.airc.b27m: measured against the APK's native portrait plugin. */
 .page-air-conditioner { background:var(--surface-page,#f0f0f0); color:var(--text-primary,#111); }
 .page-air-conditioner .device-page-title h2 { font-size: var(--device-title-size); }
-.air-conditioner-hero { height: 243px; padding-top: 49px; text-align: center; }
-.air-conditioner-temperature { display: inline-flex; align-items: flex-start; height: 107px; }
-.air-conditioner-temperature strong { font-size: 90px; font-weight: 400; line-height: 107px; letter-spacing: -4px; }
-.air-conditioner-temperature > span { margin-top: 15px; font-size: 12px; line-height: 19px; }
-.air-conditioner-hero > p { color:var(--text-primary,#222); font-size: var(--device-description-size); line-height: 19px; }
+/* Air conditioner: the phone app's single-sheet layout — headline readout,
+   mode chip, four round shortcuts, then one card for temperature, fan and
+   the air-flow switches. Tokens keep it legible in both themes. */
+.ac-page { --ac-accent:var(--adjustment-fill,var(--continuous-slider-fill,var(--adjustment-accent,#35c8c7))); display:flex; flex-direction:column; }
+.ac-hero { padding:14px 2px 0; }
+.ac-display { display:flex; align-items:baseline; gap:5px; min-height:78px; }
+.ac-display-text { font-size:60px; font-weight:300; line-height:1.1; letter-spacing:-2px; color:var(--text-primary,#111); }
+.ac-display-number { font-size:74px; font-weight:300; line-height:1.02; letter-spacing:-3px; color:var(--text-primary,#111); font-variant-numeric:tabular-nums; }
+.ac-display-unit { font-size:20px; font-weight:400; color:var(--text-secondary,#888); }
+.ac-display .reading-unavailable { font-size:40px; color:var(--text-muted,#aaa); }
+.ac-room { margin:6px 0 0; font-size:13px; line-height:19px; color:var(--text-secondary,#888); }
+.ac-room .reading-unavailable { color:var(--text-muted,#aaa); }
+.ac-chip-wrap { display:flex; flex-direction:column; align-items:flex-start; margin-top:16px; }
+.ac-chip { display:inline-flex; align-items:center; gap:7px; height:36px; padding:0 13px; border:0; border-radius:18px;
+  background:var(--surface-card,#fff); color:var(--text-primary,#222); font-family:inherit; font-size:13px; line-height:18px; cursor:pointer; }
+.ac-chip .icon { width:16px; height:16px; }
+.ac-chip .ac-chip-chevron { width:11px; height:11px; margin-left:1px; color:var(--text-muted,#aaa); }
+.ac-chip:disabled { opacity:.55; cursor:default; }
+.ac-chip:not(:disabled):active { transform:scale(.97); }
+.ac-mode-menu { display:flex; flex-direction:column; gap:2px; min-width:150px; margin-top:8px; padding:6px;
+  border-radius:14px; background:var(--surface-card,#fff); box-shadow:0 6px 18px rgba(0,0,0,.10); }
+.ac-mode-menu[hidden] { display:none; }
+.ac-mode-option { display:flex; align-items:center; gap:10px; height:38px; padding:0 10px; border:0; border-radius:10px;
+  background:transparent; color:var(--text-primary,#222); font-family:inherit; font-size:13px; text-align:left; cursor:pointer; }
+.ac-mode-option .icon { width:17px; height:17px; color:var(--text-secondary,#888); }
+.ac-mode-option.selected { background:var(--surface-subtle,#f4f4f4); font-weight:600; }
+.ac-mode-option.selected .icon { color:var(--text-primary,#222); }
+.ac-mode-option:not(:disabled):hover { background:var(--surface-hover,#f4f4f4); }
+.ac-mode-option:disabled { opacity:.55; cursor:default; }
+.ac-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:22px; }
+.ac-action { display:flex; flex-direction:column; align-items:center; gap:8px; min-width:0; }
+.ac-action .native-power { width:52px; height:52px; border-radius:50%; background:var(--surface-card,#fff); color:var(--text-secondary,#888); }
+.ac-action .native-power .icon { width:23px; height:23px; }
+.ac-action .native-power:not(:disabled):active { transform:scale(.94); }
+.ac-action .native-power.is-on { background:var(--surface-card,#fff); color:var(--text-primary,#222); }
+.ac-action .ac-action-power { color:#f5483c; }
+.ac-action .ac-action-power.is-on { background:#f5483c; color:#fff; }
+.ac-action-label { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; line-height:16px; color:var(--text-secondary,#888); }
+.ac-sheet { margin-top:20px; padding:16px 16px 14px; border-radius:20px; background:var(--surface-card,#fff); }
+.ac-sheet-head { display:flex; align-items:center; gap:7px; font-size:13px; line-height:19px; color:var(--text-secondary,#888); }
+.ac-sheet-divider { color:var(--text-muted,#ccc); }
+.ac-sheet-value { color:var(--text-primary,#222); }
+.ac-sheet .native-card { background:transparent; border:0; box-shadow:none; padding:0; min-height:0; }
+.ac-temp { margin-top:12px; }
+.ac-temp .air-temperature-heading { display:none; }
+.ac-temp .air-temperature-controls { gap:8px; margin-top:0; }
+.ac-temp .air-temperature-step { flex:1; width:auto; height:54px; border-radius:15px; background:var(--surface-subtle,#f4f4f4); color:var(--text-secondary,#888); }
+.ac-temp .air-temperature-step .icon { width:19px; height:19px; stroke-width:2.4; }
+.ac-temp .air-temperature-track { flex:1.15; height:54px; border-radius:15px; background:var(--surface-subtle,#f4f4f4); }
+.ac-temp .air-temperature-slider { height:54px; background:transparent; }
+.ac-temp .air-temperature-current { left:0; right:0; text-align:center; font-size:24px; font-weight:400; color:var(--text-primary,#222); }
+.ac-fan { margin-top:16px; }
+.ac-fan-row { display:flex; align-items:center; gap:10px; margin-top:10px; }
+.ac-fan-row .native-card { flex:1; min-width:0; }
+.ac-fan-row .native-slider-heading { display:none; }
+.ac-fan-auto { flex:none; width:44px; height:44px; border:0; border-radius:14px; background:var(--surface-subtle,#f4f4f4);
+  color:var(--text-secondary,#888); font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; }
+.ac-fan-auto.is-on { background:var(--ac-accent); color:var(--on-color,#fff); }
+.ac-fan-auto:disabled { opacity:.55; cursor:default; }
+.ac-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:14px; }
+.ac-tile { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; height:80px; padding:0; border:0;
+  border-radius:15px; background:var(--surface-subtle,#f4f4f4); color:var(--text-secondary,#888); font-family:inherit; cursor:pointer; }
+.ac-tile .icon { width:20px; height:20px; }
+.ac-tile-label { font-size:12px; line-height:16px; }
+.ac-tile-state { font-size:11px; line-height:15px; color:var(--text-muted,#aaa); }
+.ac-tile.is-on { color:var(--text-primary,#222); }
+.ac-tile.is-on .ac-tile-state { color:var(--ac-accent); }
+.ac-tile:not(:disabled):active { transform:scale(.97); }
+.ac-tile:disabled { opacity:.55; cursor:default; }
+@container (max-width:360px) {
+  .ac-display-number { font-size:64px; }
+  .ac-display-text { font-size:52px; }
+  .ac-action .native-power { width:46px; height:46px; }
+  .ac-actions { margin-top:18px; }
+}
+@media(max-height:600px) {
+  .ac-hero { padding-top:8px; }
+  .ac-display { min-height:62px; }
+  .ac-display-number { font-size:60px; }
+  .ac-display-text { font-size:48px; }
+  .ac-actions { margin-top:14px; }
+  .ac-sheet { margin-top:14px; padding:12px 12px 10px; }
+  .ac-tile { height:70px; }
+}
 .air-conditioner-content .native-card { border-radius:16px; }
 .air-temperature-card { min-height: 128px; padding: 19px 15px 15px; }
 .air-temperature-heading { gap:8px; }
@@ -847,19 +926,69 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .purifier-filter-fill[data-level=low]{background:#e5484d}
 .purifier-filter-value.reading-unavailable{font-size:13px;color:var(--text-muted,#9aa7b2)}
 @media(max-height:540px){.purifier-usage{margin:10px 14px 0;padding:10px 12px 6px}.purifier-usage-value{font-size:18px;line-height:24px}.purifier-filters{margin:10px 14px 14px;padding:10px 12px}.purifier-filters-title{margin-bottom:8px}.purifier-filter + .purifier-filter{margin-top:8px}.purifier-filter-value{font-size:17px;line-height:22px}}
-.scale-content { padding:0 24px 26px; }
-.scale-hero { text-align:center; padding:56px 0 40px; }
-.scale-label { font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#708fa9); }
-.scale-value { font-size:86px; font-weight:200; line-height:104px; color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
-.scale-unit { margin-left:8px; font-size:24px; font-weight:300; color:var(--text-secondary,#708fa9); }
-.scale-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(96px,1fr)); gap:12px; padding:18px; border-radius:var(--device-card-radius,16px); background:var(--surface-card,#fff); }
-.scale-metric { text-align:center; }
-.scale-metric-value { font-size:28px; line-height:34px; font-weight:300; color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
-.scale-metric-unit { margin-left:2px; font-size:14px; color:var(--text-secondary,#708fa9); }
-.scale-metric-label { margin-top:4px; font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#777); }
-.scale-caption { margin-top:6px; font-size:var(--device-description-size); line-height:18px; color:var(--text-secondary,#777); font-variant-numeric:tabular-nums; }
-.scale-caption[hidden], .scale-metrics[hidden] { display:none; }
-@media(max-height:540px){.scale-hero{padding:20px 0 16px}.scale-value{font-size:64px;line-height:76px}}
+/* Body-fat scale: the phone app's reading-first page — headline weight, the
+   time and change, the trend curve, then the composition numbers. */
+.scale-content { display:flex; flex-direction:column; padding:0 16px 24px; }
+.scale-hero { padding:10px 2px 0; }
+.scale-weight { display:flex; align-items:baseline; margin:0; font-weight:300; color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
+.scale-weight-whole { font-size:74px; line-height:1; letter-spacing:-2px; }
+.scale-weight-fraction { font-size:40px; line-height:1; margin-left:1px; }
+.scale-unit { margin-left:9px; font-size:18px; font-weight:400; color:var(--text-secondary,#708fa9); }
+.scale-weight.reading-unavailable .scale-weight-whole { font-size:40px; letter-spacing:0; color:var(--text-muted,#aaa); }
+.scale-when { margin:10px 0 0; font-size:12px; line-height:17px; color:var(--text-muted,#999); font-variant-numeric:tabular-nums; }
+.scale-note { margin:4px 0 0; font-size:13px; line-height:19px; color:var(--text-secondary,#777); }
+.scale-when[hidden], .scale-note[hidden] { display:none; }
+.scale-trend-slot:empty { display:none; }
+.scale-trend { margin:14px 0 0; padding:10px 0 0; }
+.scale-trend-plot { position:relative; height:132px; padding-right:34px; }
+.scale-trend-plot svg { display:block; width:100%; height:100%; overflow:visible; color:var(--adjustment-accent,#35c8c7); }
+.scale-trend-line { fill:none; stroke:currentColor; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke; }
+.scale-trend-area { fill:currentColor; opacity:.12; }
+.scale-trend-dot { position:absolute; width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%;
+  background:var(--adjustment-accent,#35c8c7); box-shadow:0 0 0 3px var(--surface-page,#f0f0f0); }
+.scale-trend-scale { position:absolute; top:0; right:0; bottom:0; display:flex; flex-direction:column; justify-content:space-between;
+  align-items:flex-end; pointer-events:none; font-size:10px; line-height:14px; color:var(--text-muted,#999); }
+.scale-trend-axis { display:flex; justify-content:space-between; margin-top:8px; padding-right:34px; font-size:10px; line-height:14px; color:var(--text-muted,#999); font-variant-numeric:tabular-nums; }
+.scale-card { margin-top:14px; padding:16px; border-radius:18px; background:var(--surface-card,#fff); }
+.scale-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.scale-metric { min-width:0; text-align:center; }
+.scale-metric-value { margin:0; font-size:24px; line-height:30px; font-weight:400; color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
+.scale-metric-unit { margin-left:1px; font-size:13px; color:var(--text-secondary,#708fa9); }
+.scale-metric-label { margin:5px 0 0; font-size:12px; line-height:16px; color:var(--text-secondary,#777); }
+.scale-card-action { display:block; width:100%; height:44px; margin-top:14px; border:0; border-radius:14px;
+  background:var(--surface-subtle,#f2f2f2); color:var(--text-primary,#333); font-family:inherit; font-size:14px; cursor:pointer; }
+.scale-card-action:hover { background:var(--surface-hover,#ececec); }
+.scale-card-action[hidden] { display:none; }
+.scale-report { display:flex; flex-direction:column; gap:8px; margin-top:12px; }
+.scale-report[hidden] { display:none; }
+.scale-report-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; font-size:13px; line-height:19px; }
+.scale-report-label { color:var(--text-secondary,#777); }
+.scale-report-value { color:var(--text-primary,#333); font-variant-numeric:tabular-nums; }
+.scale-history-card { padding:6px 16px; }
+.scale-history-card[hidden] { display:none; }
+.scale-history-toggle { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px; padding:0;
+  border:0; background:transparent; color:var(--text-primary,#333); font-family:inherit; font-size:14px; cursor:pointer; }
+.scale-history-toggle::after { content:'›'; font-size:16px; color:var(--text-muted,#aaa); }
+.scale-history-toggle[aria-expanded="true"]::after { transform:rotate(90deg); }
+.scale-history-list { display:flex; flex-direction:column; padding-bottom:8px; }
+.scale-history-list[hidden] { display:none; }
+.scale-history-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:baseline; gap:12px;
+  padding:9px 0; border-top:1px solid var(--border-subtle,#f1f1f1); font-size:12px; line-height:17px; font-variant-numeric:tabular-nums; }
+.scale-history-when { color:var(--text-secondary,#888); }
+.scale-history-weight { color:var(--text-primary,#333); }
+.scale-history-delta { min-width:34px; text-align:right; color:var(--text-muted,#999); }
+@media(max-width:380px) {
+  .scale-weight-whole { font-size:62px; }
+  .scale-weight-fraction { font-size:34px; }
+  .scale-metric-value { font-size:21px; }
+}
+@media(max-height:600px) {
+  .scale-hero { padding-top:4px; }
+  .scale-weight-whole { font-size:58px; }
+  .scale-weight-fraction { font-size:32px; }
+  .scale-trend-plot { height:104px; }
+  .scale-card { margin-top:10px; padding:12px; }
+}
 .purifier-wave { position:absolute; bottom:0; left:0; right:0; height:var(--purifier-water-height,130px); overflow:hidden; pointer-events:none; }
 .purifier-wave-layer { position:absolute; inset:0 auto 0 0; width:200%; animation:purifier-wave-flow 14s linear infinite; }
 .purifier-wave-layer::after { content:""; position:absolute; top:79px; bottom:0; left:0; right:0; background:var(--water-color); }
