@@ -192,6 +192,7 @@ export class MonitorWall {
  }
  private watchStalls():void{
   if(!this.enabled||this.paused||this.detail||this.detailOpening||this.restartTimer!==undefined)return;
+  if(this.connection.ensurePolling())console.warn('[monitor] poll loop was idle, restarted');
   const now=Date.now();
   if(!this.openedAt||now-this.openedAt<45000)return;
   let stuck=false;

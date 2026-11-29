@@ -113,6 +113,7 @@ impl AppState {
         }
         self.monitors
             .create_members(cloud, members, generation, true)
+            .await
     }
     async fn aggregate_monitor(
         &self,

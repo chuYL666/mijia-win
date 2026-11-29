@@ -400,8 +400,12 @@ pub struct Sessions(
     AtomicU64,
     Mutex<Vec<Arc<AtomicBool>>>,
 );
+/// The viewer polls every 100 ms, so a longer gap means the frontend stalled.
+/// A 10 s deadline used to tear healthy streams down during a decode-heavy
+/// moment, which the wall then had to rebuild from scratch.
+const VIEWER_POLL_IDLE_MS: u64 = 30_000;
 fn check_viewer_poll(elapsed_ms: u64, last_poll_ms: u64) -> Result<()> {
-    if elapsed_ms.saturating_sub(last_poll_ms) > 10000 {
+    if elapsed_ms.saturating_sub(last_poll_ms) > VIEWER_POLL_IDLE_MS {
         return Err(err(
             "videoReadTimeout",
             "视频画面读取暂时中断，请重新连接。",
@@ -588,6 +592,7 @@ impl Sessions {
         let done = Arc::new(AtomicBool::new(false));
         let worker_done = done.clone();
         let worker_poll = poll.clone();
+        let log_did = did.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let remote = || -> Result<transport::Connection> {
@@ -917,11 +922,19 @@ impl Sessions {
                 }
             }
             let ended = if let Err(error) = result {
+                crate::monitor_log::write(
+                    "worker",
+                    format!(
+                        "did={} ended kind={} retryable={} msg={}",
+                        log_did, error.kind, error.retryable, error.message
+                    ),
+                );
                 Event {
                     error: Some(error),
                     ..Event::state("error")
                 }
             } else {
+                crate::monitor_log::write("worker", format!("did={} stopped cleanly", log_did));
                 Event::state("stopped")
             };
             // Terminal diagnostics must survive a full media queue. Otherwise
@@ -1008,6 +1021,16 @@ impl Sessions {
         if let Some(error) = media_stall(elapsed, last_media) {
             // Stop the wedged worker before reporting, so the retry does not race the dead session
             // for the camera's single upstream slot.
+            crate::monitor_log::write(
+                "read",
+                format!(
+                    "did={} stalled kind={} idle={}ms last_media={}ms",
+                    did,
+                    error.kind,
+                    elapsed.saturating_sub(last_media),
+                    last_media
+                ),
+            );
             session.stop.store(true, Ordering::Release);
             return Err(error);
         }
@@ -1051,8 +1074,9 @@ mod tests {
         assert!(check_viewer_activity(60_000, &last_poll, true, false).is_ok());
         assert_eq!(last_poll.load(Ordering::Acquire), 50);
         assert!(check_viewer_activity(60_000, &last_poll, false, true).is_ok());
-        assert!(check_viewer_activity(70_000, &last_poll, false, false).is_ok());
-        assert_eq!(check_viewer_activity(70_001, &last_poll, false, false).unwrap_err().kind, "videoReadTimeout");
+        let idle_limit = 60_000 + VIEWER_POLL_IDLE_MS;
+        assert!(check_viewer_activity(idle_limit, &last_poll, false, false).is_ok());
+        assert_eq!(check_viewer_activity(idle_limit + 1, &last_poll, false, false).unwrap_err().kind, "videoReadTimeout");
     }
     #[test]
     fn short_viewer_pause_buffers_frames_without_dropping_the_connection() {
@@ -1091,8 +1115,8 @@ mod tests {
     }
     #[test]
     fn stalled_viewer_poll_has_a_distinct_retryable_reason() {
-        assert!(check_viewer_poll(10000, 0).is_ok());
-        let error = check_viewer_poll(10001, 0).unwrap_err();
+        assert!(check_viewer_poll(VIEWER_POLL_IDLE_MS, 0).is_ok());
+        let error = check_viewer_poll(VIEWER_POLL_IDLE_MS + 1, 0).unwrap_err();
         assert_eq!(error.kind, "videoReadTimeout");
         assert!(error.retryable);
         assert!(check_viewer_poll(u64::MAX, u64::MAX - 5).is_ok());

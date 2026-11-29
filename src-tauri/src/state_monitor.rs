@@ -243,7 +243,7 @@ impl AppState {
                     .ok_or_else(AppError::stale)
             })
             .collect::<Result<Vec<_>>>()?;
-        self.monitors.create(cloud, home, generation, devices)
+        self.monitors.create(cloud, home, generation, devices).await
     }
     pub async fn read_monitor(
         &self,

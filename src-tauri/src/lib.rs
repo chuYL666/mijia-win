@@ -59,6 +59,7 @@ mod metadata_cache;
 pub mod models;
 pub mod monitor;
 pub mod monitor_catalog;
+pub mod monitor_log;
 #[cfg(feature = "desktop")]
 mod monitor_host;
 #[cfg(feature = "desktop")]

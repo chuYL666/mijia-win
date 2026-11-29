@@ -308,6 +308,13 @@ impl Group {
                             ) {
                                 error.retryable = false;
                             }
+                            crate::monitor_log::write(
+                                "launch",
+                                format!(
+                                    "did={} failed kind={} retryable={} msg={}",
+                                    device.did, error.kind, error.retryable, error.message
+                                ),
+                            );
                             e.state = if error.kind == "cameraOff" {
                                 "closed"
                             } else {
@@ -379,16 +386,16 @@ impl Registry {
         let entries=g.entries.lock().ok()?;let e=entries.get(did).filter(|e|e.home.id==home)?;
         Some((g.cloud.clone(),e.home.clone(),e.device.clone(),g.alive.clone()))
     }
-    pub fn create(
+    pub async fn create(
         &self,
         cloud: Arc<Cloud>,
         home: Home,
         generation: u64,
         devices: Vec<Device>,
     ) -> Result<String> {
-        self.create_members(cloud, devices.into_iter().map(|device|(home.clone(),device)).collect(), generation, false)
+        self.create_members(cloud, devices.into_iter().map(|device|(home.clone(),device)).collect(), generation, false).await
     }
-    pub fn create_members(&self, cloud:Arc<Cloud>, members:Vec<(Home,Device)>, generation:u64, aggregate:bool)->Result<String> {
+    pub async fn create_members(&self, cloud:Arc<Cloud>, members:Vec<(Home,Device)>, generation:u64, aggregate:bool)->Result<String> {
         let home=members.first().map(|(home,_)|home.clone()).ok_or_else(||AppError::invalid("请至少选择一台摄像头。"))?;
         let devices=&members;
         if devices.len() > MAX_PAGE_CAMERAS || devices.iter().any(|(_,d)| !eligible(d)) {
@@ -458,12 +465,42 @@ impl Registry {
             hints,
             background: self.background.clone(),
         });
+        // A camera serves exactly one upstream stream, so the previous group must
+        // be fully closed before the replacement asks for the same devices. The
+        // old code installed the new group immediately: every automatic rebuild
+        // then raced the dying workers and spun on "connecting" forever, while a
+        // manual wall reopen (seconds later) succeeded because the wait happened
+        // by hand.
+        let retired = {
+            let mut active = self.active.lock().map_err(|_| AppError::stale())?;
+            active.take().map(|old| old.close())
+        };
+        if let Some(workers) = retired {
+            if !workers.is_empty() {
+                crate::monitor_log::write(
+                    "group",
+                    format!("create: waiting for {} retired worker(s)", workers.len()),
+                );
+            }
+            self.await_workers(workers, std::time::Duration::from_millis(6000))
+                .await;
+        }
         let mut active = self.active.lock().map_err(|_| AppError::stale())?;
         if let Some(old) = active.take() {
             self.retain_closing(old.close());
         }
         *active = Some(group.clone());
         drop(active);
+        crate::monitor_log::write(
+            "group",
+            format!(
+                "create: id={} devices={} generation={} aggregate={}",
+                group.id,
+                group.entries.lock().map(|e| e.len()).unwrap_or(0),
+                generation,
+                aggregate
+            ),
+        );
         let dids: Vec<_> = group
             .entries
             .lock()
@@ -535,6 +572,13 @@ impl Registry {
                         Err(error) => {
                             // The session is wedged (no frames) or gone; drop it so the retry
                             // cannot keep reading a dead worker.
+                            crate::monitor_log::write(
+                                "read",
+                                format!(
+                                    "did={} session ended kind={} retryable={} msg={}",
+                                    did, error.kind, error.retryable, error.message
+                                ),
+                            );
                             e.session = None;
                             e.state = "error".into();
                             e.error = Some(error);
@@ -653,6 +697,10 @@ impl Registry {
             .as_ref()
             .is_some_and(|g| g.id == id && g.home.id == home && g.generation == generation)
         {
+            crate::monitor_log::write(
+                "group",
+                format!("stop: id={} generation={}", id, generation),
+            );
             self.retain_closing(active.take().unwrap().close())
         } else {
             vec![]
@@ -663,6 +711,23 @@ impl Registry {
             hints.0.clear();
             hints.1 = Arc::new(Mutex::new(BTreeMap::new()));
         }
+    }
+    /// Blocks the next create until every retired worker has reported completion.
+    /// Returning early would let two streams for the same camera overlap, which the
+    /// device answers by simply not sending frames.
+    async fn await_workers(&self, workers: Vec<Arc<AtomicBool>>, limit: std::time::Duration) {
+        if workers.is_empty() {
+            return;
+        }
+        let deadline = std::time::Instant::now() + limit;
+        while !workers.iter().all(|done| done.load(Ordering::Acquire)) {
+            if std::time::Instant::now() >= deadline {
+                crate::monitor_log::write("group", "retired workers outlived the wait window");
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        self.retain_closing(workers);
     }
     fn retain_closing(&self, workers: Vec<Arc<AtomicBool>>) -> Vec<Arc<AtomicBool>> {
         self.closing

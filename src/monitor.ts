@@ -36,7 +36,7 @@ export class MonitorConnection {
  private epoch=0;private context?:MonitorContext;private id?:string;private timer?:ReturnType<typeof setTimeout>;
  private starting?:Promise<string>;private retries=new Map<string,ReturnType<typeof setTimeout>>();private attempts=new Map<string,number>();private retrying=new Set<string>();private revisions=new Map<string,number>();
  private stopped:Promise<unknown>=Promise.resolve();private decoderFailures=new Set<string>();private readFailures=0;
- private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;private dids:string[]=[];private sessions=0;
+ private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;private dids:string[]=[];private sessions=0;private lastPollAt=0;
  private waitingSince=new Map<string,number>();
  /** Bumped whenever the underlying group is recreated, so tiles resync their revision. */
  get generation():number{return this.sessions;}
@@ -67,7 +67,7 @@ export class MonitorConnection {
   if(!this.pollingPaused)this.pollTimer=setTimeout(()=>{this.pollTimer=undefined;this.pollNow();},delay);
  }
  private async poll(context:MonitorContext,id:string,epoch:number):Promise<void>{
-  const version=this.pollVersion;this.readingEpoch=epoch;
+  const version=this.pollVersion;this.readingEpoch=epoch;this.lastPollAt=Date.now();
   const current=()=>epoch===this.epoch&&version===this.pollVersion&&!this.pollingPaused;
   try {
    const rows=await this.transport.read(context,id);if(!current())return;this.readFailures=0;
@@ -98,9 +98,19 @@ export class MonitorConnection {
   clearTimeout(this.pollTimer);
   this.pollTimer=setTimeout(()=>{this.pollTimer=undefined;if(epoch===this.epoch&&this.dids.length)this.open({...context},[...this.dids],1);},1500);
  }
+ /** The poll loop is the only reader of the backend session. If it stops — an
+  * exception path that never rescheduled, a promise that never settled — every
+  * tile freezes on its last state and the wall looks like it must be reopened.
+  * The hygiene tick calls this so a silent stall repairs itself. */
+ ensurePolling():boolean{
+  if(this.pollingPaused||!this.context||!this.id)return false;
+  if(Date.now()-(this.lastPollAt||0)<8000)return false;
+  this.lastPollAt=Date.now();this.readingEpoch=undefined;++this.pollVersion;
+  this.pollNow();
+  return true;
+ }
  /** Forces a fresh stream for one camera without touching its neighbours. */
- retryStream(did:string):void{
-  this.decoderFailures.delete(did);this.cancelRetry(did);this.retrying.delete(did);
+ retryStream(did:string):void{  this.decoderFailures.delete(did);this.cancelRetry(did);this.retrying.delete(did);
   if(!this.retries.has(did))this.retry(did);
  }
  /** Last resort for a tile that stayed black through repeated single-camera retries:
