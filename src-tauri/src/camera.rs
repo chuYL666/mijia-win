@@ -43,6 +43,10 @@ use std::{
 use zeroize::Zeroizing;
 
 const SESSION_READ_BATCH: usize = 12;
+/// A session that authenticated but never produced a decodable frame is wedged, not loading.
+const FIRST_FRAME_MS: u64 = 20_000;
+/// A live session that stops delivering media is a half-open connection the socket never reports.
+const MEDIA_IDLE_MS: u64 = 18_000;
 
 pub fn category_supported(device: &Device) -> bool {
     matches!(
@@ -383,6 +387,7 @@ struct Session {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     poll: Arc<AtomicU64>,
+    last_media: AtomicU64,
     started: Instant,
     rx: queue::Receiver,
     commands: std::sync::mpsc::SyncSender<media_control::Request>,
@@ -408,6 +413,18 @@ fn check_viewer_activity(elapsed_ms: u64, poll: &AtomicU64, background: bool, re
     if background { return Ok(()); }
     if resumed { poll.fetch_max(elapsed_ms, Ordering::AcqRel); }
     check_viewer_poll(elapsed_ms, poll.load(Ordering::Acquire))
+}
+/// A wedged stream reports no error on its own: the socket stays open while nothing arrives.
+/// Without this deadline a tile spins on "connecting" forever and only reopening the wall revives it.
+fn media_stall(elapsed_ms: u64, last_media_ms: u64) -> Option<AppError> {
+    if last_media_ms == 0 {
+        return (elapsed_ms > FIRST_FRAME_MS).then(|| {
+            AppError::new("videoStalled", "画面一直没有数据，正在重新连接。", true)
+        });
+    }
+    (elapsed_ms.saturating_sub(last_media_ms) > MEDIA_IDLE_MS).then(|| {
+        AppError::new("videoStalled", "画面已停止更新，正在重新连接。", true)
+    })
 }
 impl Sessions {
     fn retiring(&self, done: Arc<AtomicBool>) {
@@ -451,6 +468,7 @@ impl Sessions {
             stop: stop.clone(),
             done: Arc::new(AtomicBool::new(true)),
             poll: Arc::new(AtomicU64::new(0)),
+            last_media: AtomicU64::new(0),
             started: Instant::now(),
             rx,
             commands: sync_channel(1).0,
@@ -921,6 +939,7 @@ impl Sessions {
             stop,
             done,
             poll,
+            last_media: AtomicU64::new(0),
             started,
             rx,
             commands,
@@ -950,10 +969,8 @@ impl Sessions {
             .as_ref()
             .filter(|s| s.id == id && s.home == home && s.generation == generation && s.did == did)
             .ok_or_else(AppError::stale)?;
-        session.poll.store(
-            session.started.elapsed().as_millis() as u64,
-            Ordering::Release,
-        );
+        let elapsed = session.started.elapsed().as_millis() as u64;
+        session.poll.store(elapsed, Ordering::Release);
         if session.terminal_delivered.load(Ordering::Acquire) {
             return Ok(vec![Event::state("stopped")]);
         }
@@ -983,6 +1000,16 @@ impl Sessions {
                 .any(|event| matches!(event.state, "stopped" | "error"))
         {
             events.push(Event::state("stopped"));
+        }
+        if events.iter().any(|event| event.state == "media") {
+            session.last_media.store(elapsed, Ordering::Release);
+        }
+        let last_media = session.last_media.load(Ordering::Acquire);
+        if let Some(error) = media_stall(elapsed, last_media) {
+            // Stop the wedged worker before reporting, so the retry does not race the dead session
+            // for the camera's single upstream slot.
+            session.stop.store(true, Ordering::Release);
+            return Err(error);
         }
         Ok(events)
     }
@@ -1071,6 +1098,38 @@ mod tests {
         assert!(check_viewer_poll(u64::MAX, u64::MAX - 5).is_ok());
     }
     #[test]
+    fn a_session_without_frames_is_reported_instead_of_spinning_forever() {
+        assert!(media_stall(0, 0).is_none());
+        assert!(media_stall(FIRST_FRAME_MS, 0).is_none());
+        let error = media_stall(FIRST_FRAME_MS + 1, 0).unwrap();
+        assert_eq!(error.kind, "videoStalled");
+        assert!(error.retryable);
+        assert!(error.message.contains("一直没有数据"));
+    }
+    #[test]
+    fn a_live_session_that_stops_delivering_media_is_treated_as_stalled() {
+        let first = FIRST_FRAME_MS + 5_000;
+        assert!(media_stall(first, first).is_none());
+        assert!(media_stall(first + MEDIA_IDLE_MS, first).is_none());
+        let error = media_stall(first + MEDIA_IDLE_MS + 1, first).unwrap();
+        assert_eq!(error.kind, "videoStalled");
+        assert!(error.message.contains("停止更新"));
+    }
+    #[test]
+    fn stalled_media_stops_the_worker_before_the_retry_starts() {
+        let (sessions, _tx, stop) = Sessions::fixture("h", 1, "a", "s");
+        if let Ok(mut slot) = sessions.0.lock() {
+            slot.as_mut().unwrap().started =
+                Instant::now() - Duration::from_millis(FIRST_FRAME_MS + 1);
+        }
+        let error = match sessions.read("h", 1, "a", "s") {
+            Err(error) => error,
+            Ok(_) => panic!("a session without frames must not read as healthy"),
+        };
+        assert_eq!(error.kind, "videoStalled");
+        assert!(stop.load(Ordering::Acquire));
+    }
+    #[test]
     fn stopped_detail_worker_remains_visible_across_begin_and_repeated_stop() {
         let (sessions, _, _) = Sessions::fixture("h", 1, "a", "old");
         let done = sessions.hold_fixture_worker();
@@ -1140,6 +1199,7 @@ mod tests {
             stop: stop.clone(),
             done: Arc::new(AtomicBool::new(false)),
             poll: Arc::new(AtomicU64::new(0)),
+            last_media: AtomicU64::new(0),
             started: Instant::now(),
             rx,
         });

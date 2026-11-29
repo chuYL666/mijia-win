@@ -124,3 +124,32 @@ describe('monitor wall stall recovery',()=>{
   client.close();
  });
 });
+describe('monitor silent-stream recovery',()=>{
+ it('reconnects a stream that authenticates but never delivers a frame',async()=>{
+  vi.useFakeTimers();
+  const retry=vi.fn(async()=>{});
+  const transport:MonitorTransport={create:async()=>'group',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],stop:async()=>{},retry};
+  const client=new MonitorConnection(transport,()=>{},()=>{});
+  client.open(context,['a']);await tick();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(retry).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry.mock.calls[0]).toEqual([{...context,homeId:'h'},'group','a']);
+  client.close();await tick();
+ });
+ it('escalates a still-black tile into a whole-group rebuild',async()=>{
+  vi.useFakeTimers();
+  const stopped:string[]=[],opened:string[][]=[];let created=0;
+  const transport:MonitorTransport={create:async(_c,dids)=>{opened.push(dids);return 'group'+ ++created;},read:async()=>[{did:'a',revision:1,state:'live',events:[]}],stop:async(_c,id)=>{stopped.push(id);},retry:async()=>{}};
+  const client=new MonitorConnection(transport,()=>{},()=>{});
+  client.open(context,['a']);await tick();
+  expect(opened).toEqual([['a']]);
+  client.rebuildGroup();
+  await vi.advanceTimersByTimeAsync(1600);await tick();await tick();
+  expect(opened).toHaveLength(2);
+  expect(stopped).toEqual(['group1']);
+  expect(client.generation).toBe(2);
+  client.close();await tick();
+ });
+});

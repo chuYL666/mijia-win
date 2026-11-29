@@ -15,7 +15,7 @@ import {cameraOutlineIcon,type CameraOutlineIcon} from './camera-outline-icons';
 import {cameraSoundIcon} from './camera-sound-icons';
 import {showCameraMediaSaved,clearCameraMediaToast} from './camera-media-toast';
 import {cameraTalkingStatus} from './camera-talking-status';
-import type {Device} from '../types';
+import type {AppError,Device} from '../types';
 import {button,element} from './dom';
 export interface MonitorTileActions {
  label?:string;
@@ -23,7 +23,7 @@ export interface MonitorTileActions {
  initialQuality?:string;
  rememberQuality?:(quality:string)=>void;
  lensLayoutChange?:()=>void;
- stalled?:()=>void;
+ stalled?:(attempt:number)=>void;
  command:(revision:number,operation:MonitorOperation)=>Promise<CameraReply>;
  screenshot:(revision:number,png:string)=>Promise<SavedCameraMedia|null>;
  open:()=>void;
@@ -43,8 +43,8 @@ export class Tile {
  private talkingMark=cameraTalkingStatus('monitor-talking-mark');
  private recoveryQuality?:string;private qualityRecoveries=0;private pendingQuality?:string;private qualityWriting=false;private quality='sd';private qualities:CameraFeatures['qualities']=[];private recording=false;private busy=false;private actionEpoch=0;
  private splitAllowed=false;private dualSeen=false;
- private session=-1;private stallTimer?:ReturnType<typeof setTimeout>;private stallRetries=0;private lastFrameAt=0;
- private static readonly stallDelays=[20000,25000,40000,60000];
+ private session=-1;private stallTimer?:ReturnType<typeof setTimeout>;private stallRetries=0;private lastFrameAt=performance.now();private lastError?:AppError|null;
+ private static readonly stallDelays=[20000,20000,25000,30000];
  get blocksSuspension():boolean{return this.resourcePaused?this.protectedWork:this.recording||this.busy||this.qualityWriting||this.page.blocksSuspension;}
  private resourcePaused=false;
  get resourceIsPaused():boolean{return this.resourcePaused;}
@@ -55,7 +55,7 @@ export class Tile {
   if(this.resourcePaused===paused)return this.resourcePaused;
   this.resourcePaused=paused;
   if(paused){this.events=[];delete this.root.dataset.playing;this.hideQuality();}
-  else{this.lastFrameAt=0;this.stallRetries=0;this.armStall();}
+  else{this.lastFrameAt=performance.now();this.stallRetries=0;delete this.root.dataset.stallCount;this.armStall();}
   this.page.setMonitorPreviewPaused(paused);
   return paused;
  }
@@ -131,9 +131,17 @@ export class Tile {
   const state=this.root.dataset.state??'';
   if(this.resourcePaused||!['connecting','waiting-frame','live','error'].includes(state)){this.armStall();return;}
   const gap=performance.now()-this.lastFrameAt;
+  this.root.dataset.stallAge=String(Math.round(gap));
   if(this.lastFrameAt>0&&gap<20000){this.stallRetries=0;this.armStall();return;}
   this.stallRetries=Math.min(this.stallRetries+1,3);
-  this.actions.stalled?.();
+  this.root.dataset.stallCount=String(this.stallRetries);
+  // Rebuild the local media pipeline before asking the backend for a new stream:
+  // a decoder that stopped presenting frames keeps the element black even when new
+  // packets arrive, which is why only closing the wall used to bring the picture back.
+  this.disposePlayer();this.page.dispose();this.lastFrameAt=0;
+  // A tile that keeps coming back black is not fixed by another single-stream retry:
+  // the wall escalates to rebuilding the whole media group.
+  this.actions.stalled?.(this.stallRetries);
   this.armStall(Tile.stallDelays[this.stallRetries]);
  }
  private get isFullscreen():boolean{return document.fullscreenElement===this.root||this.root.hasAttribute('data-wall-fullscreen');}
@@ -226,12 +234,12 @@ export class Tile {
   if(this.resourcePaused)return;
   if(generation!==undefined&&this.session!==generation){
    // The wall rebuilt its media group, so revisions restart from the new session.
-   this.session=generation;this.revision=-1;this.failed=false;this.lastFrameAt=0;this.stallRetries=0;this.disposePlayer();
+   this.session=generation;this.revision=-1;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.disposePlayer();
   }
   if(this.disposed||row.revision<this.revision)return;
-  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=0;this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
+  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=performance.now();this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
   if(row.qualities)this.qualities=row.qualities;if(row.features){this.features=row.features;this.page.applyFeatures(row.features);}
-   this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;
+   this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;this.lastError=row.error;
   if(row.timings)this.root.dataset.startupTimings=JSON.stringify(row.timings);
   const unavailable=['offline','closed','error'].includes(row.state),context=this.actions.context??{homeId:'monitor',generation:1,did:this.device.did};
   const viewKey=JSON.stringify([this.revision,this.device.name,this.device.online,unavailable]);if(this.viewKey!==viewKey){this.viewKey=viewKey;this.page.update(context,this.device,{loading:unavailable});}this.page.syncControls(this.quality,this.recording);
@@ -264,7 +272,7 @@ export class Tile {
  }
  private status(state:string):void {
   this.state.hidden=false;this.spinner.hidden=state!=='connecting';this.retry.hidden=!['error','closed'].includes(state);
-  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='error'?'无法连接':this.page.waitingForDecoder?DECODER_WAITING:'';
+  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='error'?(this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
   this.retry.textContent=state==='closed'?'唤醒摄像机':'重新连接';
   this.root.dataset.state=state;
   if(['offline','closed','error'].includes(state)){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();}this.updateButtons();

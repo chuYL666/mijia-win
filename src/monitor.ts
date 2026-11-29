@@ -37,6 +37,7 @@ export class MonitorConnection {
  private starting?:Promise<string>;private retries=new Map<string,ReturnType<typeof setTimeout>>();private attempts=new Map<string,number>();private retrying=new Set<string>();private revisions=new Map<string,number>();
  private stopped:Promise<unknown>=Promise.resolve();private decoderFailures=new Set<string>();private readFailures=0;
  private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;private dids:string[]=[];private sessions=0;
+ private waitingSince=new Map<string,number>();
  /** Bumped whenever the underlying group is recreated, so tiles resync their revision. */
  get generation():number{return this.sessions;}
  constructor(private transport:MonitorTransport,private rows:(rows:MonitorRow[])=>void,private error:(error:unknown)=>void,
@@ -73,8 +74,15 @@ export class MonitorConnection {
    const fresh=rows.filter(row=>{const previous=this.revisions.get(row.did)??-1;if(row.revision<previous)return false;if(row.revision>previous)this.decoderFailures.delete(row.did);this.revisions.set(row.did,row.revision);return true;});
    this.rows(fresh);if(!current())return;
    for(const row of fresh){
-    if(row.state==='live'&&!this.decoderFailures.has(row.did)){this.attempts.delete(row.did);this.cancelRetry(row.did);}
-    else if(row.state==='offline'||['connecting','waiting-frame'].includes(row.state)&&!this.decoderFailures.has(row.did)){this.cancelRetry(row.did);}
+    if(row.state==='live'&&!this.decoderFailures.has(row.did)){this.attempts.delete(row.did);this.cancelRetry(row.did);this.waitingSince.delete(row.did);}
+    else if(row.state==='offline'||['connecting','waiting-frame'].includes(row.state)&&!this.decoderFailures.has(row.did)){
+     // A stream can authenticate and then never deliver a frame; that used to park here forever.
+     if(this.decoderFailures.has(row.did)){this.waitingSince.delete(row.did);this.cancelRetry(row.did);continue;}
+     const since=this.waitingSince.get(row.did)??Date.now();
+     if(!this.waitingSince.has(row.did))this.waitingSince.set(row.did,since);
+     if(Date.now()-since>25000){this.waitingSince.delete(row.did);this.retryStream(row.did);continue;}
+     this.cancelRetry(row.did);
+    }
     else {const delay=monitorRetryDelay(row.error??undefined,row.state,this.attempts.get(row.did)??0);if(delay!==undefined&&!this.retries.has(row.did)&&!this.retrying.has(row.did))this.retries.set(row.did,setTimeout(()=>{this.retries.delete(row.did);this.retry(row.did);},delay));}
    }
    if(current()){
@@ -94,6 +102,14 @@ export class MonitorConnection {
  retryStream(did:string):void{
   this.decoderFailures.delete(did);this.cancelRetry(did);this.retrying.delete(did);
   if(!this.retries.has(did))this.retry(did);
+ }
+ /** Last resort for a tile that stayed black through repeated single-camera retries:
+  * rebuild the whole media group, the same repair as closing and reopening the wall. */
+ rebuildGroup():void{
+  const context=this.context;
+  if(!context||!this.dids.length||this.pollingPaused)return;
+  for(const did of this.dids)this.cancelRetry(did);
+  this.reopen({...context},this.epoch);
  }
  retry(did:string):void {
   if(!this.context||!this.id||this.retrying.has(did))return;

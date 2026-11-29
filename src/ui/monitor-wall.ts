@@ -200,7 +200,7 @@ export class MonitorWall {
    fullscreenInWall:()=>this.toggleFullscreenInWall(tile),
    rememberQuality:quality=>{this.qualities.set(qualityKey,quality);},
    lensLayoutChange:()=>this.layout(),
-   stalled:()=>this.connection.retryStream(device.did),
+   stalled:attempt=>{if(attempt>=2)this.connection.rebuildGroup();else this.connection.retryStream(device.did);},
    command:(revision,operation)=>this.connection.command(device.did,revision,operation),
    screenshot:(revision,png)=>this.connection.screenshot(device.did,revision,png),
    context:this.context?{homeId:this.context.memberHomes?.[device.did]??this.context.homeId,generation:this.context.generation,did:device.did}:undefined,

@@ -533,6 +533,9 @@ impl Registry {
                     match e.stream.read(&e.home.id, generation, did, session) {
                         Ok(read) => events = read,
                         Err(error) => {
+                            // The session is wedged (no frames) or gone; drop it so the retry
+                            // cannot keep reading a dead worker.
+                            e.session = None;
                             e.state = "error".into();
                             e.error = Some(error);
                         }
