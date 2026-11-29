@@ -20,6 +20,21 @@ use std::{net::Ipv4Addr, time::Instant};
 use tokio::sync::{Notify, OnceCell, OwnedSemaphorePermit, Semaphore};
 
 const MAX_PAGE_CAMERAS: usize = 16;
+/// Connect slots are acquired in sequence before a stream can start. Without a
+/// deadline a single stalled neighbour starves every camera queued behind it,
+/// which looks like a tile that spins forever until the wall is reopened.
+const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn queue_busy() -> AppError {
+    AppError::new("videoQueueTimeout", "视频连接排队超时，请重试。", true)
+}
+
+async fn acquire_slot(slots: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
+    tokio::time::timeout(QUEUE_TIMEOUT, slots.clone().acquire_owned())
+        .await
+        .map_err(|_| queue_busy())?
+        .map_err(|_| AppError::stale())
+}
 
 pub(crate) fn valid_page(dids: &[String]) -> bool {
     !dids.is_empty()
@@ -173,15 +188,10 @@ impl Group {
             };
             let result = async {
                 let retry = if !initial {
-                    group.initial.wait().await;
-                    Some(
-                        group
-                            .retry_slots
-                            .clone()
-                            .acquire_owned()
-                            .await
-                            .map_err(|_| AppError::stale())?,
-                    )
+                    tokio::time::timeout(QUEUE_TIMEOUT, group.initial.wait())
+                        .await
+                        .map_err(|_| queue_busy())?;
+                    Some(acquire_slot(&group.retry_slots).await?)
                 } else {
                     None
                 };
@@ -206,12 +216,7 @@ impl Group {
                         ));
                     }
                 }
-                let cloud_permit = group
-                    .cloud_slots
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| AppError::stale())?;
+                let cloud_permit = acquire_slot(&group.cloud_slots).await?;
                 mark(|t, ms| t.cloud_start_ms = Some(ms));
                 if !group.current(&device.did, revision) {
                     return Err(AppError::stale());
@@ -247,12 +252,7 @@ impl Group {
                 .await?;
                 mark(|t, ms| t.cloud_ready_ms = Some(ms));
                 drop(cloud_permit);
-                let permit = group
-                    .slots
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| AppError::stale())?;
+                let permit = acquire_slot(&group.slots).await?;
                 drop(initial_turn);
                 mark(|t, ms| t.connect_start_ms = Some(ms));
                 if !group.current(&device.did, revision) {
@@ -446,7 +446,9 @@ impl Registry {
             entries: Mutex::new(entries),
             slots: Arc::new(Semaphore::new(4)),
             cloud_slots: Arc::new(Semaphore::new(2)),
-            retry_slots: Arc::new(Semaphore::new(1)),
+            // Recovery streams used to run one at a time; with many cameras a
+            // single slow reconnect serialised every other tile behind it.
+            retry_slots: Arc::new(Semaphore::new(3)),
             initial: Arc::new(InitialGate {
                 remaining: AtomicUsize::new(online),
                 changed: Notify::new(),

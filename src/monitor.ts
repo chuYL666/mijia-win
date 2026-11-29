@@ -36,11 +36,13 @@ export class MonitorConnection {
  private epoch=0;private context?:MonitorContext;private id?:string;private timer?:ReturnType<typeof setTimeout>;
  private starting?:Promise<string>;private retries=new Map<string,ReturnType<typeof setTimeout>>();private attempts=new Map<string,number>();private retrying=new Set<string>();private revisions=new Map<string,number>();
  private stopped:Promise<unknown>=Promise.resolve();private decoderFailures=new Set<string>();private readFailures=0;
- private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;
+ private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;private dids:string[]=[];private sessions=0;
+ /** Bumped whenever the underlying group is recreated, so tiles resync their revision. */
+ get generation():number{return this.sessions;}
  constructor(private transport:MonitorTransport,private rows:(rows:MonitorRow[])=>void,private error:(error:unknown)=>void,
   private isAcceleratedReplay?:(row:MonitorRow)=>boolean){}
  open(context:MonitorContext,dids:string[],attempt=0):void {
-  this.close();const epoch=this.epoch;this.context={...context};
+  this.close();const epoch=this.epoch;this.context={...context};this.dids=[...dids];++this.sessions;
   void this.stopped.then(async()=>{
    if(epoch!==this.epoch)return;
    try {
@@ -79,8 +81,19 @@ export class MonitorConnection {
     const backlog=fresh.some(row=>row.events.length>=CAMERA_READ_BATCH&&this.isAcceleratedReplay?.(row));
     this.schedulePoll(backlog?16:100);
    }
-  }catch(error){if(current()){this.error(error);const delay=monitorRetryDelay(normalizeError(error),'error',this.readFailures++);if(delay!==undefined)this.schedulePoll(delay);}}
+  }catch(error){if(current()){this.error(error);const delay=monitorRetryDelay(normalizeError(error),'error',this.readFailures++);if(delay!==undefined)this.schedulePoll(delay);else this.reopen(context,epoch);}}
   finally{if(this.readingEpoch===epoch)this.readingEpoch=undefined;if(epoch===this.epoch&&version!==this.pollVersion)this.pollNow();}
+ }
+ /** A dead poll (stale group, closed session) used to stop the loop for good, which froze every tile until the wall was reopened. */
+ private reopen(context:MonitorContext,epoch:number):void{
+  if(epoch!==this.epoch||this.pollingPaused||!this.dids.length)return;
+  clearTimeout(this.pollTimer);
+  this.pollTimer=setTimeout(()=>{this.pollTimer=undefined;if(epoch===this.epoch&&this.dids.length)this.open({...context},[...this.dids],1);},1500);
+ }
+ /** Forces a fresh stream for one camera without touching its neighbours. */
+ retryStream(did:string):void{
+  this.decoderFailures.delete(did);this.cancelRetry(did);this.retrying.delete(did);
+  if(!this.retries.has(did))this.retry(did);
  }
  retry(did:string):void {
   if(!this.context||!this.id||this.retrying.has(did))return;

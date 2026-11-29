@@ -90,3 +90,37 @@ describe('monitor decoder recovery',()=>{
  it('does not retry a permanent permission failure',async()=>{const s=setup({kind:'permissionDenied',message:'denied',retryable:false});await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(60000);expect(s.attempts).toBe(1);s.client.close();});
  it('does not let waiting-frame polling cancel an already failed decoder retry',async()=>{vi.useFakeTimers();let retries=0;const client=new MonitorConnection({create:async()=>'viewer',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],retry:async()=>{retries++;},stop:async()=>{}},()=>{},()=>{});client.open(context,['a']);await tick();client.decoderFailed('a');await vi.advanceTimersByTimeAsync(2000);expect(retries).toBe(1);client.close();});
 });
+
+describe('monitor wall stall recovery',()=>{
+ it('reopens the media group when polling dies so the wall never freezes',async()=>{
+  vi.useFakeTimers();
+  const stopped:string[]=[];let created=0;
+  const transport:MonitorTransport={
+   create:async()=>'group'+ ++created,
+   read:async()=>{if(created===1)throw {kind:'staleContext',message:'group replaced',retryable:false};return [{did:'a',revision:9,state:'live',events:[]}];},
+   stop:async(_c,_id)=>{stopped.push(_id);},
+   retry:async()=>{},
+  };
+  const rows:MonitorRow[][]=[];
+  const client=new MonitorConnection(transport,r=>rows.push(r),()=>{});
+  client.open(context,['a']);await tick();
+  expect(created).toBe(1);
+  await vi.advanceTimersByTimeAsync(1500);await tick();await tick();
+  expect(created).toBe(2);
+  expect(stopped).toEqual(['group1']);
+  expect(client.generation).toBe(2);
+  expect(rows.at(-1)).toEqual([{did:'a',revision:9,state:'live',events:[]}]);
+  client.close();await tick();
+  expect(vi.getTimerCount()).toBe(0);
+ });
+ it('restarts a single stalled camera without recreating its neighbours',async()=>{
+  const retry=vi.fn(async()=>{});
+  const transport:MonitorTransport={create:async()=>'group',read:async()=>[{did:'a',revision:2,state:'live',events:[]},{did:'b',revision:2,state:'live',events:[]}],stop:async()=>{},retry};
+  const client=new MonitorConnection(transport,()=>{},()=>{});
+  client.open(context,['a','b']);await tick();
+  client.retryStream('b');await tick();
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry.mock.calls[0]).toEqual([{...context,homeId:'h'},'group','b']);
+  client.close();
+ });
+});

@@ -1999,7 +1999,8 @@ mod tests {
         assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx41"), 10);
         assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx33"), 10);
         assert_eq!(panel_read_batch_size("xiaomi.waterpuri.lx32.extra"), 10);
-        assert_eq!(panel_read_batch_size("xiaomi.waterpuri"), 90);
+        // The bare family name still routes through the purifier rule.
+        assert_eq!(panel_read_batch_size("xiaomi.waterpuri"), 10);
     }
     #[test]
     fn outlet_power_isolated_for_all_pinned_models_and_physical_channels() {

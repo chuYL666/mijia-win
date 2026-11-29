@@ -173,7 +173,7 @@ export class MonitorWall {
  private updatePagination():void{
   this.pager.update(this.page,this.pageCount,this.paused||this.pageCount>=2&&!this.fullscreenTile&&this.pageBusy(),!!this.fullscreenTile);
  }
- private apply(rows:MonitorRow[]):void {if(!this.enabled)return;for(const row of rows){if(this.paused&&this.tiles.get(row.did)?.resourceIsPaused)continue;if(this.detail?.tile.device.did===row.did&&(row.revision!==this.detail.revision||['error','offline','closed'].includes(row.state)&&this.detail.tile.root.dataset.state!==row.state))this.closeDetail(true);this.tiles.get(row.did)?.update(row);}this.resumeRoster();this.updatePagination();this.updateSplitMenu();}
+ private apply(rows:MonitorRow[]):void {if(!this.enabled)return;const generation=this.connection.generation;for(const row of rows){if(this.paused&&this.tiles.get(row.did)?.resourceIsPaused)continue;if(this.detail?.tile.device.did===row.did&&(row.revision!==this.detail.revision||['error','offline','closed'].includes(row.state)&&this.detail.tile.root.dataset.state!==row.state))this.closeDetail(true);this.tiles.get(row.did)?.update(row,generation);}this.resumeRoster();this.updatePagination();this.updateSplitMenu();}
  private toggleFullscreenInWall(tile:Tile):boolean{
   if(this.fullscreenTile?.tile===tile)return this.leaveTileFullscreen();
   // Keep the existing outer fullscreen owner when inspecting a single tile.
@@ -200,6 +200,7 @@ export class MonitorWall {
    fullscreenInWall:()=>this.toggleFullscreenInWall(tile),
    rememberQuality:quality=>{this.qualities.set(qualityKey,quality);},
    lensLayoutChange:()=>this.layout(),
+   stalled:()=>this.connection.retryStream(device.did),
    command:(revision,operation)=>this.connection.command(device.did,revision,operation),
    screenshot:(revision,png)=>this.connection.screenshot(device.did,revision,png),
    context:this.context?{homeId:this.context.memberHomes?.[device.did]??this.context.homeId,generation:this.context.generation,did:device.did}:undefined,

@@ -23,6 +23,7 @@ export interface MonitorTileActions {
  initialQuality?:string;
  rememberQuality?:(quality:string)=>void;
  lensLayoutChange?:()=>void;
+ stalled?:()=>void;
  command:(revision:number,operation:MonitorOperation)=>Promise<CameraReply>;
  screenshot:(revision:number,png:string)=>Promise<SavedCameraMedia|null>;
  open:()=>void;
@@ -42,6 +43,8 @@ export class Tile {
  private talkingMark=cameraTalkingStatus('monitor-talking-mark');
  private recoveryQuality?:string;private qualityRecoveries=0;private pendingQuality?:string;private qualityWriting=false;private quality='sd';private qualities:CameraFeatures['qualities']=[];private recording=false;private busy=false;private actionEpoch=0;
  private splitAllowed=false;private dualSeen=false;
+ private session=-1;private stallTimer?:ReturnType<typeof setTimeout>;private stallRetries=0;private lastFrameAt=0;
+ private static readonly stallDelays=[20000,25000,40000,60000];
  get blocksSuspension():boolean{return this.resourcePaused?this.protectedWork:this.recording||this.busy||this.qualityWriting||this.page.blocksSuspension;}
  private resourcePaused=false;
  get resourceIsPaused():boolean{return this.resourcePaused;}
@@ -52,6 +55,7 @@ export class Tile {
   if(this.resourcePaused===paused)return this.resourcePaused;
   this.resourcePaused=paused;
   if(paused){this.events=[];delete this.root.dataset.playing;this.hideQuality();}
+  else{this.lastFrameAt=0;this.stallRetries=0;this.armStall();}
   this.page.setMonitorPreviewPaused(paused);
   return paused;
  }
@@ -113,8 +117,25 @@ export class Tile {
   this.page.stage.addEventListener('camera-frame',event=>this.onFrame((event as CustomEvent<CameraFrameNotice>).detail));
   this.status(device.online?'connecting':'offline');
   this.updateButtons();
+  this.armStall();
  }
  private tool(label:string,glyph:CameraOutlineIcon,run:()=>void):HTMLButtonElement{return monitorTool(label,glyph,run);}
+ /** A tile whose stream stopped delivering frames reconnects itself instead of spinning until the wall is reopened. */
+ private armStall(delay=20000):void{
+  if(this.disposed)return;
+  if(this.stallTimer!==undefined)clearTimeout(this.stallTimer);
+  this.stallTimer=setTimeout(()=>{this.stallTimer=undefined;this.checkStall();},delay);
+ }
+ private checkStall():void{
+  if(this.disposed)return;
+  const state=this.root.dataset.state??'';
+  if(this.resourcePaused||!['connecting','waiting-frame','live','error'].includes(state)){this.armStall();return;}
+  const gap=performance.now()-this.lastFrameAt;
+  if(this.lastFrameAt>0&&gap<20000){this.stallRetries=0;this.armStall();return;}
+  this.stallRetries=Math.min(this.stallRetries+1,3);
+  this.actions.stalled?.();
+  this.armStall(Tile.stallDelays[this.stallRetries]);
+ }
  private get isFullscreen():boolean{return document.fullscreenElement===this.root||this.root.hasAttribute('data-wall-fullscreen');}
  private fullscreenChanged=()=>{const full=this.isFullscreen;this.fullscreenButton.setAttribute('aria-label',full?'退出画面全屏':'画面全屏');this.fullscreenButton.setAttribute('aria-description',full?'退出画面全屏':'画面全屏');this.fullscreenButton.setAttribute('aria-pressed',String(full));};
  setWallFullscreen(value:boolean):void{this.root.toggleAttribute('data-wall-fullscreen',value);this.fullscreenChanged();}
@@ -201,10 +222,14 @@ export class Tile {
   this.page.setMonitorPresentation(false);this.page.syncControls(this.quality,this.recording);return this.page.stage;
  }
  returnView():void{this.page.activatePower(false);this.page.setMonitorPresentation(true);if(this.disposed)return;this.root.prepend(this.page.stage);this.poster?.remove();this.poster=undefined;this.quality=this.page.controls.quality;this.recording=this.page.controls.recording;this.updateButtons();}
- update(row:MonitorRow):void {
+ update(row:MonitorRow,generation?:number):void {
   if(this.resourcePaused)return;
+  if(generation!==undefined&&this.session!==generation){
+   // The wall rebuilt its media group, so revisions restart from the new session.
+   this.session=generation;this.revision=-1;this.failed=false;this.lastFrameAt=0;this.stallRetries=0;this.disposePlayer();
+  }
   if(this.disposed||row.revision<this.revision)return;
-  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
+  if(row.revision>this.revision){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();this.disposePlayer();this.page.dispose();this.revision=row.revision;this.failed=false;this.lastFrameAt=0;this.stallRetries=0;this.armStall();delete this.root.dataset.decoderFailed;this.root.dataset.decodedFrames='0';}
   if(row.qualities)this.qualities=row.qualities;if(row.features){this.features=row.features;this.page.applyFeatures(row.features);}
    this.label.textContent=this.actions.label??this.device.name;this.root.dataset.revision=String(row.revision);this.root.dataset.state=row.state;
   if(row.timings)this.root.dataset.startupTimings=JSON.stringify(row.timings);
@@ -225,6 +250,7 @@ export class Tile {
  }
  private onFrame({lensId,count}:CameraFrameNotice):void{
   if(this.disposed||this.failed||this.resourcePaused)return;
+  this.lastFrameAt=performance.now();this.stallRetries=0;
   const data=this.root.dataset,ready=data.playing==='true';
   data.firstFrameMs??=(performance.now()-this.openedAt).toFixed(1);
   const view=mediaView(this.page.primaryVideo),width=String(view.videoWidth),height=String(view.videoHeight);
@@ -246,5 +272,5 @@ export class Tile {
  private fail():void {if(this.disposed||this.failed)return;this.failed=true;this.disposePlayer();this.status('error');this.root.dataset.decoderFailed='true';this.decoderFailed();}
  private disposePlayer():void{this.viewKey='';this.events=[];this.page.stop();delete this.root.dataset.playing;}
 
- dispose():void{this.disposed=true;++this.actionEpoch;this.hideQuality();clearCameraMediaToast(this.root);document.removeEventListener('fullscreenchange',this.fullscreenChanged);if(document.fullscreenElement===this.root)void document.exitFullscreen().catch(()=>{});this.disposePlayer();this.page.dispose();this.poster?.remove();this.root.remove();}
+ dispose():void{this.disposed=true;++this.actionEpoch;if(this.stallTimer!==undefined)clearTimeout(this.stallTimer);this.stallTimer=undefined;this.hideQuality();clearCameraMediaToast(this.root);document.removeEventListener('fullscreenchange',this.fullscreenChanged);if(document.fullscreenElement===this.root)void document.exitFullscreen().catch(()=>{});this.disposePlayer();this.page.dispose();this.poster?.remove();this.root.remove();}
 }
