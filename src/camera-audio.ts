@@ -1,6 +1,7 @@
 import {encodePcma} from './camera-pcma';
 import {CameraMicrophoneFrames} from './camera-microphone-frames';
 import {CameraVoiceActivity} from './camera-voice-activity';
+import {MicrophoneConditioning} from './microphone-conditioning';
 import {decodeCameraPacket} from './camera-packet';
 import type{CameraEvent}from './camera-types';
 interface DecodedAudio{numberOfFrames:number;numberOfChannels:number;sampleRate:number;copyTo(target:Float32Array,options:{planeIndex:number;format:string}):void;close():void}
@@ -47,7 +48,7 @@ export class CameraAudio{
  private finishFirstOutput?:(error?:string)=>void;
  private outputLifetime?:AbortController;
  private source?:MediaStreamAudioSourceNode;private processor?:ScriptProcessorNode;private microphone?:MediaStream;private sending=false;private epoch=0;
- private microphoneContext?:AudioContext;private encoder?:Encoder;private voice?:CameraVoiceActivity;private microphoneEvents?:AbortController;
+ private microphoneContext?:AudioContext;private encoder?:Encoder;private voice?:CameraVoiceActivity;private microphoneEvents?:AbortController;private conditioning?:MicrophoneConditioning;
  private microphoneQueue:string[]=[];
  private playbackBuffered=false;private playbackPaused=false;
  setPlaybackBuffered(buffered:boolean):void{this.playbackBuffered=buffered;}
@@ -175,14 +176,22 @@ export class CameraAudio{
  }
  async startMicrophone(rate:number,send:(pcm:string)=>Promise<void>,failed:(message:string)=>void,codec='opus',activity?:(speaking:boolean)=>void):Promise<void>{
   this.stopMicrophone();const epoch=this.epoch;
-  const codecs=window as unknown as AudioCodecs,config={codec:'opus',sampleRate:rate,numberOfChannels:1,bitrate:32000,opus:{frameDuration:20000}};
+  const codecs=window as unknown as AudioCodecs,config={codec:'opus',sampleRate:rate,numberOfChannels:1,bitrate:48000,opus:{frameDuration:20000,application:'voip',signal:'voice',complexity:10}};
   if(![8000,16000].includes(rate))throw Error('此摄像头的麦克风采样格式尚未支持。');
   if(!['opus','pcma'].includes(codec))throw Error('尚未支持此摄像机的麦克风编码。');
   if(codec==='opus'&&(!codecs.AudioEncoder||!codecs.AudioData||!(await codecs.AudioEncoder.isConfigSupported(config)).supported))throw Error('当前系统视频组件 不支持此摄像机需要的 Opus 麦克风编码。');
   if(epoch!==this.epoch)return;
   if(!navigator.mediaDevices?.getUserMedia)throw Error('当前系统视频组件 无法申请麦克风，请确认系统麦克风权限后重试。');
   try{
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{
+   channelCount:1,
+   // Headsets benefit from browser processing; a laptop microphone does not.
+   // Noise suppression eats quiet speech and auto gain lifts the fan between
+   // phrases, so both are replaced by MicrophoneConditioning below. Echo
+   // cancellation stays on: the camera audio may be playing through speakers.
+   echoCancellation:true,noiseSuppression:false,autoGainControl:false,
+   sampleRate:48000,sampleSize:16,
+  },video:false});
   if(epoch!==this.epoch){stream.getTracks().forEach(t=>t.stop());return;}
   this.microphone=stream;if(!this.microphoneActive)throw Error('没有取得可用的麦克风音轨。');
   // Capture at the browser/device rate; convert before encoding instead of
@@ -191,7 +200,11 @@ export class CameraAudio{
   const context=new AudioContext();this.microphoneContext=context;
   await startAudioContext(context,signal,'本机麦克风音频未启动，请检查 Windows 麦克风输入设备。');
   if(epoch!==this.epoch)return;
-  this.source=context.createMediaStreamSource(stream);this.processor=context.createScriptProcessor(1024,1,1);let samples=0;
+  this.source=context.createMediaStreamSource(stream);
+  // A larger block hides main-thread stalls: the monitor wall keeps decoding
+  // video while talking, and a 1024 block drops audio the moment the UI janks.
+  this.processor=context.createScriptProcessor(2048,1,1);
+  this.conditioning=new MicrophoneConditioning(rate);let samples=0;
   if(activity)this.voice=new CameraVoiceActivity(speaking=>{if(epoch===this.epoch)activity(speaking);});
   context.addEventListener('statechange',()=>{if(epoch===this.epoch&&context.state!=='running')this.voice?.reset();},{signal});
   const enqueue=(bytes:Uint8Array)=>{if(epoch!==this.epoch)return;let binary='';bytes.forEach(b=>binary+=String.fromCharCode(b));this.microphoneQueue.push(btoa(binary));if(this.microphoneQueue.length>12){this.stopMicrophone();failed('麦克风发送未及时完成，通话已结束。');return;}if(this.sending)return;this.sending=true;void(async()=>{try{while(epoch===this.epoch&&this.microphoneQueue.length){await send(this.microphoneQueue.shift()!);}}catch(e){if(epoch===this.epoch){this.stopMicrophone();failed((e as Error)?.message??'麦克风发送中断。');}}finally{if(epoch===this.epoch)this.sending=false;}})();};
@@ -205,12 +218,13 @@ export class CameraAudio{
   });
   this.processor.onaudioprocess=event=>{
    if(epoch!==this.epoch||codec==='opus'&&!this.encoder)return;
-   try{frames.push(event.inputBuffer.getChannelData(0),event.inputBuffer.sampleRate);}catch(error){fail(microphoneError(error));}
+   const input=event.inputBuffer.getChannelData(0),rate=event.inputBuffer.sampleRate;
+   try{this.conditioning?.process(input,rate);frames.push(input,rate);}catch(error){fail(microphoneError(error));}
   };
   this.source.connect(this.processor);this.processor.connect(this.microphoneContext.destination);
   }catch(error){if(epoch!==this.epoch)return;this.stopMicrophone();throw Error(microphoneError(error));}
  }
- stopMicrophone():void{this.microphoneEvents?.abort();this.microphoneEvents=undefined;this.voice?.reset();this.voice=undefined;++this.epoch;this.microphoneQueue=[];this.sending=false;this.processor?.disconnect();if(this.processor)this.processor.onaudioprocess=null;this.processor=undefined;this.source?.disconnect();this.source=undefined;this.microphone?.getTracks().forEach(t=>t.stop());this.microphone=undefined;if(this.encoder?.state!=='closed')this.encoder?.close();this.encoder=undefined;
+ stopMicrophone():void{this.microphoneEvents?.abort();this.microphoneEvents=undefined;this.voice?.reset();this.voice=undefined;this.conditioning=undefined;++this.epoch;this.microphoneQueue=[];this.sending=false;this.processor?.disconnect();if(this.processor)this.processor.onaudioprocess=null;this.processor=undefined;this.source?.disconnect();this.source=undefined;this.microphone?.getTracks().forEach(t=>t.stop());this.microphone=undefined;if(this.encoder?.state!=='closed')this.encoder?.close();this.encoder=undefined;
   const context=this.microphoneContext;this.microphoneContext=undefined;
   if(context&&context.state!=='closed')void context.close().catch(()=>{});
  }
