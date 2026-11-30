@@ -35,6 +35,12 @@ fn brief(bytes: &[u8]) -> String {
     }
     out
 }
+/// Path portion only, so a rejection names the spelling that was refused.
+fn path_of(text: &str) -> String {
+    url::Url::parse(text)
+        .map(|url| url.path().to_owned())
+        .unwrap_or_else(|_| "unparsable".to_owned())
+}
 /// Which playlist requirements hold, so a rejection names its own cause.
 fn checks(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
@@ -196,18 +202,23 @@ pub(crate) fn asset_url(
     } else {
         format!("{region}.app.processor.smartcamera.api.io.mi.com")
     };
+    // Segment files are not named consistently across models: most playlists point at
+    // `/common/app/play/v1/video`, while some (cloud pan-tilt 2K among them) sign
+    // `/common/app/play/v1/file.mp4`. Both come from the same playback endpoint, so the
+    // allow-list has to name every known spelling instead of failing the whole clip
+    // with "unrecognised data format".
+    let paths: &[&str] = if key {
+        &["/common/app/play/v1/key"]
+    } else {
+        &["/common/app/play/v1/video", "/common/app/play/v1/file.mp4"]
+    };
     if url.scheme() != "https"
         || url.host_str() != Some(&host)
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
-        || url.path()
-            != if key {
-                "/common/app/play/v1/key"
-            } else {
-                "/common/app/play/v1/video"
-            }
+        || !paths.contains(&url.path())
         || url
             .query_pairs()
             .find(|(k, _)| k == "did")
@@ -312,7 +323,7 @@ pub(crate) async fn prepare(cloud: &Cloud, device: &Device, date: &str, id: &str
         &manifest.key,
         true,
     )
-    .inspect_err(|error| note(did, "key-url", format!("kind={} url={}", error.kind, brief(manifest.key.as_bytes()))))?;
+    .inspect_err(|error| note(did, "key-url", format!("kind={} path={} url={}", error.kind, path_of(&manifest.key), brief(manifest.key.as_bytes()))))?;
     for segment in &manifest.segments {
         asset_url(
             &cloud.credentials.region,
@@ -321,7 +332,7 @@ pub(crate) async fn prepare(cloud: &Cloud, device: &Device, date: &str, id: &str
             segment,
             false,
         )
-        .inspect_err(|error| note(did, "segment-url", format!("kind={} url={}", error.kind, brief(segment.as_bytes()))))?;
+        .inspect_err(|error| note(did, "segment-url", format!("kind={} path={} url={}", error.kind, path_of(segment), brief(segment.as_bytes()))))?;
     }
     Ok(manifest)
 }
@@ -458,5 +469,32 @@ mod tests {
         ] {
             assert!(asset_url("cn", "mijia", &device, &bad, true).is_err());
         }
+    }
+    #[test]
+    fn segment_urls_accept_every_known_file_spelling() {
+        let device:Device=serde_json::from_value(json!({"did":"fixture-device","name":"camera","model":"chuangmi.camera.0320","online":true,"roomId":"","roomName":""})).unwrap();
+        let host = "https://app.processor.smartcamera.api.mijia.tech/common/app/play/v1";
+        for good in [
+            format!("{host}/video?did=fixture-device&fileId=fixture"),
+            format!("{host}/file.mp4?did=fixture-device&fileId=fixture"),
+        ] {
+            assert!(asset_url("cn", "mijia", &device, &good, false).is_ok());
+        }
+        for bad in [
+            format!("{host}/key?did=fixture-device"),
+            format!("{host}/other.mp4?did=fixture-device"),
+            format!("{host}/file.mp4?did=another"),
+        ] {
+            assert!(asset_url("cn", "mijia", &device, &bad, false).is_err());
+        }
+        // A segment path must never be accepted where a key is expected.
+        assert!(asset_url(
+            "cn",
+            "mijia",
+            &device,
+            &format!("{host}/file.mp4?did=fixture-device"),
+            true
+        )
+        .is_err());
     }
 }
