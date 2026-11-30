@@ -333,7 +333,15 @@ impl Connection {
         if let Some(message) = self.output.pop_front() {
             return Ok(Some(message));
         }
-        if matches!(self.socket, Socket::Tcp(..)) && self.ping.elapsed() >= Duration::from_secs(1) {
+        // A relay stream is a hole punched through NAT; the mapping silently expires when
+        // nothing travels for a while and the camera then looks connected while no frame
+        // ever arrives. Pinging the peer keeps the mapping alive for both transports.
+        let interval = if matches!(self.socket, Socket::Tcp(..)) {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(3)
+        };
+        if self.ping.elapsed() >= interval {
             self.send(&[0xf1, 0xe0, 0, 0])?;
             self.ping = Instant::now();
         }

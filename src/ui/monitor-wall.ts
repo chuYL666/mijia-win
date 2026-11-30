@@ -24,7 +24,7 @@ export class MonitorWall {
  private stallTimes=new Map<string,number>();
  private stateSince=new Map<string,{state:string;since:number}>();
  private openedAt=0;private hygiene?:ReturnType<typeof setInterval>;
- private restartTimer?:ReturnType<typeof setTimeout>;private lastRestart=0;private restartCooldown=15000;private restarts=0;
+ private restartTimer?:ReturnType<typeof setTimeout>;private lastRestart=0;private restartCooldown=30000;private restarts=0;
  private page=0;private pageCount=0;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
  private deferredRoster=false;
@@ -203,7 +203,7 @@ export class MonitorWall {
    stuck=true;break;
   }
   // Nothing is wedged, so the next repair may again be as quick as a wall reopen.
-  if(!stuck){this.restartCooldown=15000;return;}
+  if(!stuck){this.restartCooldown=30000;return;}
   this.restart('stuck');
  }
  /** Exactly the repair a manual exit/reopen performs, without leaving the grid. */
@@ -371,7 +371,7 @@ export class MonitorWall {
   if(this.layoutFrame!==undefined)cancelAnimationFrame(this.layoutFrame);this.layoutFrame=undefined;
   if(this.hygiene!==undefined)clearInterval(this.hygiene);this.hygiene=undefined;
   if(this.restartTimer!==undefined)clearTimeout(this.restartTimer);this.restartTimer=undefined;
-  this.stateSince.clear();this.stallTimes.clear();this.openedAt=0;this.restartCooldown=15000;
+  this.stateSince.clear();this.stallTimes.clear();this.openedAt=0;this.restartCooldown=30000;
   this.enabled=false;void this.closeDetail(true);this.connection.close();for(const tile of this.tiles.values())tile.dispose();this.tiles.clear();this.grid.replaceChildren();this.observer.disconnect();this.key='';this.context=undefined;
   if(this.hoverTimer!==undefined)clearTimeout(this.hoverTimer);this.hoverTimer=undefined;document.body.classList.remove('monitor-mode','monitor-controls-visible');
   this.selection=undefined;this.groupKey='';this.order=[];this.qualities.clear();this.page=0;this.pageCount=0;this.pager.root.hidden=true;

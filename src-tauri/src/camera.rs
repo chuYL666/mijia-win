@@ -44,7 +44,10 @@ use zeroize::Zeroizing;
 
 const SESSION_READ_BATCH: usize = 12;
 /// A session that authenticated but never produced a decodable frame is wedged, not loading.
-const FIRST_FRAME_MS: u64 = 20_000;
+/// The clock starts at `authenticated`, not at worker start: a relay rendezvous may burn its
+/// full 20 s lookup plus 15 s punch budget, and a 20 s first-frame deadline measured from the
+/// worker killed healthy reconnects just before they could deliver (idle=20074ms in monitor.log).
+const FIRST_FRAME_MS: u64 = 35_000;
 /// A live session that stops delivering media is a half-open connection the socket never reports.
 const MEDIA_IDLE_MS: u64 = 18_000;
 
@@ -387,7 +390,12 @@ struct Session {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     poll: Arc<AtomicU64>,
-    last_media: AtomicU64,
+    /// Worker-side clock: the last frame the *camera* delivered. Stamping frames only when the
+    /// viewer reads them made a slow renderer look like a dead upstream, so a 100 ms poll that
+    /// stalled for 18 s killed five healthy streams at once.
+    last_frame: Arc<AtomicU64>,
+    /// Worker-side clock of the accepted stream request; the first-frame deadline starts here.
+    authenticated: Arc<AtomicU64>,
     started: Instant,
     rx: queue::Receiver,
     commands: std::sync::mpsc::SyncSender<media_control::Request>,
@@ -420,14 +428,21 @@ fn check_viewer_activity(elapsed_ms: u64, poll: &AtomicU64, background: bool, re
 }
 /// A wedged stream reports no error on its own: the socket stays open while nothing arrives.
 /// Without this deadline a tile spins on "connecting" forever and only reopening the wall revives it.
-fn media_stall(elapsed_ms: u64, last_media_ms: u64) -> Option<AppError> {
-    if last_media_ms == 0 {
-        return (elapsed_ms > FIRST_FRAME_MS).then(|| {
-            AppError::new("videoStalled", "画面一直没有数据，正在重新连接。", true)
+/// `last_frame_ms` is stamped by the worker, so a viewer that cannot keep up no longer looks
+/// like a dead camera; only an upstream that really stops sending trips this.
+fn media_stall(elapsed_ms: u64, authenticated_ms: u64, last_frame_ms: u64) -> Option<AppError> {
+    if last_frame_ms > 0 {
+        return (elapsed_ms.saturating_sub(last_frame_ms) > MEDIA_IDLE_MS).then(|| {
+            AppError::new("videoStalled", "画面已停止更新，正在重新连接。", true)
         });
     }
-    (elapsed_ms.saturating_sub(last_media_ms) > MEDIA_IDLE_MS).then(|| {
-        AppError::new("videoStalled", "画面已停止更新，正在重新连接。", true)
+    // Still connecting or authenticating: the transport owns that deadline, and charging the
+    // first-frame budget here removed the punch window the reconnect needed.
+    if authenticated_ms == 0 {
+        return None;
+    }
+    (elapsed_ms.saturating_sub(authenticated_ms) > FIRST_FRAME_MS).then(|| {
+        AppError::new("videoStalled", "画面一直没有数据，正在重新连接。", true)
     })
 }
 impl Sessions {
@@ -472,7 +487,8 @@ impl Sessions {
             stop: stop.clone(),
             done: Arc::new(AtomicBool::new(true)),
             poll: Arc::new(AtomicU64::new(0)),
-            last_media: AtomicU64::new(0),
+            last_frame: Arc::new(AtomicU64::new(0)),
+            authenticated: Arc::new(AtomicU64::new(0)),
             started: Instant::now(),
             rx,
             commands: sync_channel(1).0,
@@ -592,6 +608,10 @@ impl Sessions {
         let done = Arc::new(AtomicBool::new(false));
         let worker_done = done.clone();
         let worker_poll = poll.clone();
+        let last_frame = Arc::new(AtomicU64::new(0));
+        let authenticated = Arc::new(AtomicU64::new(0));
+        let worker_frame = last_frame.clone();
+        let worker_authenticated = authenticated.clone();
         let log_did = did.clone();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
@@ -647,6 +667,7 @@ impl Sessions {
                     startup.permits.clear();
                 }
                 let _ = tx.try_send(Event::state("authenticated"));
+                worker_authenticated.store(started.elapsed().as_millis() as u64, Ordering::Release);
                 if let Some(monitor) = &config.startup {
                     config.quality = if monitor.background.load(Ordering::Acquire) {
                         monitor.lowest_quality
@@ -797,6 +818,9 @@ impl Sessions {
                         if playback_preview_limited || !matches!(codec, 4 | 5) {
                             continue;
                         }
+                        // The camera delivered a video frame. Stamp it here, not when the viewer
+                        // reads it: a stalled renderer must not look like a dead upstream.
+                        worker_frame.store(started.elapsed().as_millis() as u64, Ordering::Release);
                         let Some(lens_id) = controls.video_lens(flags) else {
                             continue;
                         };
@@ -952,7 +976,8 @@ impl Sessions {
             stop,
             done,
             poll,
-            last_media: AtomicU64::new(0),
+            last_frame,
+            authenticated,
             started,
             rx,
             commands,
@@ -1014,21 +1039,20 @@ impl Sessions {
         {
             events.push(Event::state("stopped"));
         }
-        if events.iter().any(|event| event.state == "media") {
-            session.last_media.store(elapsed, Ordering::Release);
-        }
-        let last_media = session.last_media.load(Ordering::Acquire);
-        if let Some(error) = media_stall(elapsed, last_media) {
+        let last_frame = session.last_frame.load(Ordering::Acquire);
+        let authenticated = session.authenticated.load(Ordering::Acquire);
+        if let Some(error) = media_stall(elapsed, authenticated, last_frame) {
             // Stop the wedged worker before reporting, so the retry does not race the dead session
             // for the camera's single upstream slot.
             crate::monitor_log::write(
                 "read",
                 format!(
-                    "did={} stalled kind={} idle={}ms last_media={}ms",
+                    "did={} stalled kind={} idle={}ms last_frame={}ms authenticated={}ms",
                     did,
                     error.kind,
-                    elapsed.saturating_sub(last_media),
-                    last_media
+                    elapsed.saturating_sub(if last_frame > 0 { last_frame } else { authenticated }),
+                    last_frame,
+                    authenticated
                 ),
             );
             session.stop.store(true, Ordering::Release);
@@ -1123,28 +1147,43 @@ mod tests {
     }
     #[test]
     fn a_session_without_frames_is_reported_instead_of_spinning_forever() {
-        assert!(media_stall(0, 0).is_none());
-        assert!(media_stall(FIRST_FRAME_MS, 0).is_none());
-        let error = media_stall(FIRST_FRAME_MS + 1, 0).unwrap();
+        assert!(media_stall(0, 0, 0).is_none());
+        // Connecting or punching: the transport owns this deadline, not the first-frame budget.
+        assert!(media_stall(120_000, 0, 0).is_none());
+        assert!(media_stall(FIRST_FRAME_MS, 1_000, 0).is_none());
+        let error = media_stall(1_000 + FIRST_FRAME_MS + 1, 1_000, 0).unwrap();
         assert_eq!(error.kind, "videoStalled");
         assert!(error.retryable);
         assert!(error.message.contains("一直没有数据"));
     }
     #[test]
+    fn a_slow_relay_punch_is_not_mistaken_for_a_wedged_stream() {
+        // The worker started 34 s ago, authenticated 2 s ago: nothing is wrong yet.
+        assert!(media_stall(34_000, 32_000, 0).is_none());
+    }
+    #[test]
     fn a_live_session_that_stops_delivering_media_is_treated_as_stalled() {
         let first = FIRST_FRAME_MS + 5_000;
-        assert!(media_stall(first, first).is_none());
-        assert!(media_stall(first + MEDIA_IDLE_MS, first).is_none());
-        let error = media_stall(first + MEDIA_IDLE_MS + 1, first).unwrap();
+        assert!(media_stall(first, 0, first).is_none());
+        assert!(media_stall(first + MEDIA_IDLE_MS, 0, first).is_none());
+        let error = media_stall(first + MEDIA_IDLE_MS + 1, 0, first).unwrap();
         assert_eq!(error.kind, "videoStalled");
         assert!(error.message.contains("停止更新"));
+    }
+    #[test]
+    fn a_viewer_that_stops_reading_does_not_expire_a_healthy_stream() {
+        // Frames keep arriving on the worker clock while nobody reads: the frame clock stays
+        // fresh, so the backpressure is not reported as an upstream failure.
+        let now = 60_000;
+        assert!(media_stall(now, 500, now - 200).is_none());
     }
     #[test]
     fn stalled_media_stops_the_worker_before_the_retry_starts() {
         let (sessions, _tx, stop) = Sessions::fixture("h", 1, "a", "s");
         if let Ok(mut slot) = sessions.0.lock() {
-            slot.as_mut().unwrap().started =
-                Instant::now() - Duration::from_millis(FIRST_FRAME_MS + 1);
+            let session = slot.as_mut().unwrap();
+            session.started = Instant::now() - Duration::from_millis(FIRST_FRAME_MS + 2);
+            session.authenticated.store(1, Ordering::Release);
         }
         let error = match sessions.read("h", 1, "a", "s") {
             Err(error) => error,
@@ -1223,7 +1262,8 @@ mod tests {
             stop: stop.clone(),
             done: Arc::new(AtomicBool::new(false)),
             poll: Arc::new(AtomicU64::new(0)),
-            last_media: AtomicU64::new(0),
+            last_frame: Arc::new(AtomicU64::new(0)),
+            authenticated: Arc::new(AtomicU64::new(0)),
             started: Instant::now(),
             rx,
         });

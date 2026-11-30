@@ -27,7 +27,7 @@ export function monitorEligible(device:Device):boolean {
 export function monitorRetryDelay(error:AppError|undefined,state:string,attempt:number):number|undefined {
  if(state==='closed')return 30000;
  if(state!=='error'||error&&(!error.retryable||['unsupported','videoUnsupported','videoProtocolUnsupported','videoAuthRejected','forbidden','permission','permissionDenied','readOnly','authExpired'].includes(error.kind)))return undefined;
- return [2000,5000,10000,30000][Math.min(Math.max(0,attempt),3)];
+ return [5000,15000,30000,60000][Math.min(Math.max(0,attempt),3)];
 }
 
 /** Group ownership survives rendering. Every asynchronous result is scoped to
@@ -80,14 +80,16 @@ export class MonitorConnection {
      if(this.decoderFailures.has(row.did)){this.waitingSince.delete(row.did);this.cancelRetry(row.did);continue;}
      const since=this.waitingSince.get(row.did)??Date.now();
      if(!this.waitingSince.has(row.did))this.waitingSince.set(row.did,since);
-     if(Date.now()-since>25000){this.waitingSince.delete(row.did);this.retryStream(row.did);continue;}
+     if(Date.now()-since>45000){this.waitingSince.delete(row.did);this.retryStream(row.did);continue;}
      this.cancelRetry(row.did);
     }
     else {const delay=monitorRetryDelay(row.error??undefined,row.state,this.attempts.get(row.did)??0);if(delay!==undefined&&!this.retries.has(row.did)&&!this.retrying.has(row.did))this.retries.set(row.did,setTimeout(()=>{this.retries.delete(row.did);this.retry(row.did);},delay));}
    }
    if(current()){
     const backlog=fresh.some(row=>row.events.length>=CAMERA_READ_BATCH&&this.isAcceleratedReplay?.(row));
-    this.schedulePoll(backlog?16:100);
+    // Five or more tiles decode at once; a 100 ms read made the renderer the bottleneck
+    // and every stalled poll was then blamed on the cameras.
+    this.schedulePoll(backlog?16:this.dids.length>=5?180:100);
    }
   }catch(error){if(current()){this.error(error);const delay=monitorRetryDelay(normalizeError(error),'error',this.readFailures++);if(delay!==undefined)this.schedulePoll(delay);else this.reopen(context,epoch);}}
   finally{if(this.readingEpoch===epoch)this.readingEpoch=undefined;if(epoch===this.epoch&&version!==this.pollVersion)this.pollNow();}

@@ -26,7 +26,7 @@ describe('monitor layout and selection',()=>{
  });
  it('includes ordinary offline cameras while excluding doorbells, peepholes and other devices',()=>{expect(monitorEligible({...device('xiaomi.camera.c302'),online:false})).toBe(true);for(const d of [device('madv.cateye.mi3iot'),device('fixture.camera.doorbell','video-doorbell'),device('fixture','doorbell'),device('cuco.plug.v3','outlet')])expect(monitorEligible(d)).toBe(false);});
  it('projects monitor defaults and exclusions independently of other home preferences',()=>{const base:LocalPreferences={hideOffline:true,dragLocked:false,splitSwitches:false,hiddenDeviceIds:[],homeHiddenDeviceIds:[],roomOrders:{}};let p=projectPreferences(base,{operation:'setMonitorExcluded',did:'a',excluded:true});p=projectPreferences(p,{operation:'setMonitorEnabled',value:true});expect(p.monitor).toEqual({enabled:true,excludedDeviceIds:['a']});expect(base.monitor).toBeUndefined();expect(p.hideOffline).toBe(true);p=projectPreferences(p,{operation:'setMonitorExcluded',did:'a',excluded:false});expect(p.monitor?.excludedDeviceIds).toEqual([]);});
- it('retries transient failure with bounded backoff, polls closed power without switching it and never retries permissions',()=>{expect([0,1,2,3,9].map(n=>monitorRetryDelay(undefined,'error',n))).toEqual([2000,5000,10000,30000,30000]);expect(monitorRetryDelay({kind:'permissionDenied',message:'',retryable:false},'error',0)).toBeUndefined();expect(monitorRetryDelay(undefined,'offline',0)).toBeUndefined();expect(monitorRetryDelay(undefined,'closed',5)).toBe(30000);});
+ it('retries transient failure with bounded backoff, polls closed power without switching it and never retries permissions',()=>{expect([0,1,2,3,9].map(n=>monitorRetryDelay(undefined,'error',n))).toEqual([5000,15000,30000,60000,60000]);expect(monitorRetryDelay({kind:'permissionDenied',message:'',retryable:false},'error',0)).toBeUndefined();expect(monitorRetryDelay(undefined,'offline',0)).toBeUndefined();expect(monitorRetryDelay(undefined,'closed',5)).toBe(30000);});
 });
 describe('monitor async group ownership',()=>{
  function setup(){vi.useFakeTimers();const stopped:string[]=[],opened:string[][]=[],retry:string[]=[],rows:MonitorRow[][]=[];let sequence=0;let pending:ReturnType<typeof deferred<string>>|undefined;
@@ -34,7 +34,7 @@ describe('monitor async group ownership',()=>{
   return{client,stopped,opened,retry,rows,setReply:(r:MonitorRow[])=>reply=r,delay:()=>pending=deferred<string>()};}
  it('stops a create that resolves after exit exactly once',async()=>{const s=setup(),p=s.delay();s.client.open(context,['a']);await tick();s.client.close();p.resolve('old');await tick();expect(s.stopped).toEqual(['old']);expect(s.rows).toEqual([]);});
  it('waits for old creation cleanup before reentering and never stops a new owner',async()=>{const s=setup(),p=s.delay();s.client.open(context,['a']);await tick();s.client.open({...context,generation:2},['b']);await tick();expect(s.opened).toHaveLength(1);p.resolve('old');await tick();expect(s.stopped).toEqual(['old']);expect(s.opened).toHaveLength(2);s.client.close();await tick();});
- it('keeps other cameras reading during isolated retries and cancels retry timers on close',async()=>{const s=setup();s.setReply([{did:'a',revision:1,state:'error',events:[],error:{kind:'network',message:'',retryable:true}},{did:'b',revision:1,state:'live',events:[]}]);s.client.open(context,['a','b']);await tick();await vi.advanceTimersByTimeAsync(2000);expect(s.retry).toEqual(['a']);expect(s.rows.some(r=>r.some(row=>row.did==='b'))).toBe(true);s.client.close();await vi.advanceTimersByTimeAsync(60000);expect(s.retry).toEqual(['a']);expect(s.stopped).toEqual(['group1']);});
+ it('keeps other cameras reading during isolated retries and cancels retry timers on close',async()=>{const s=setup();s.setReply([{did:'a',revision:1,state:'error',events:[],error:{kind:'network',message:'',retryable:true}},{did:'b',revision:1,state:'live',events:[]}]);s.client.open(context,['a','b']);await tick();await vi.advanceTimersByTimeAsync(5000);expect(s.retry).toEqual(['a']);expect(s.rows.some(r=>r.some(row=>row.did==='b'))).toBe(true);s.client.close();await vi.advanceTimersByTimeAsync(60000);expect(s.retry).toEqual(['a']);expect(s.stopped).toEqual(['group1']);});
  it('retains the original group and route through a minute without renderer reads',async()=>{
   const s=setup();s.setReply([{did:'a',revision:1,state:'live',events:[]}]);s.client.open(context,['a']);await tick();
   s.client.setPollingPaused(true);await vi.advanceTimersByTimeAsync(60000);expect(s.rows).toHaveLength(1);expect(s.stopped).toEqual([]);
@@ -65,7 +65,7 @@ describe('monitor async group ownership',()=>{
   expect(read.mock.calls.map(call=>call[1])).toEqual(['same','same']);expect(rows.flat().map(row=>row.revision)).toEqual([2]);client.close();
  });
  it('ignores late camera revisions and clears all polling across home changes',async()=>{const s=setup();s.setReply([{did:'a',revision:5,state:'live',events:[]}]);s.client.open(context,['a']);await tick();s.setReply([{did:'a',revision:4,state:'error',events:[]}]);await vi.advanceTimersByTimeAsync(100);expect(s.rows.at(-1)).toEqual([]);s.client.close();const n=s.rows.length;await vi.advanceTimersByTimeAsync(1000);expect(s.rows).toHaveLength(n);});
- it('reconnects a failed decoder without the healthy native state canceling its timer',async()=>{const s=setup();s.setReply([{did:'a',revision:1,state:'live',events:[]},{did:'b',revision:1,state:'live',events:[]}]);s.client.open(context,['a','b']);await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(2000);expect(s.retry).toEqual(['a']);s.client.close();await vi.advanceTimersByTimeAsync(60000);expect(s.retry).toEqual(['a']);});
+ it('reconnects a failed decoder without the healthy native state canceling its timer',async()=>{const s=setup();s.setReply([{did:'a',revision:1,state:'live',events:[]},{did:'b',revision:1,state:'live',events:[]}]);s.client.open(context,['a','b']);await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(5000);expect(s.retry).toEqual(['a']);s.client.close();await vi.advanceTimersByTimeAsync(60000);expect(s.retry).toEqual(['a']);});
 });
 describe('monitor tile action ownership',()=>{
  it('routes aggregate tile actions to their real home while sharing one poll and stop',async()=>{
@@ -86,9 +86,9 @@ describe('monitor tile action ownership',()=>{
 
 describe('monitor decoder recovery',()=>{
  function setup(error?:{kind:string;message:string;retryable:boolean}){vi.useFakeTimers();let attempts=0,revision=1;const transport:MonitorTransport={create:async()=>'viewer',read:async()=>[{did:'a',revision,state:'live',events:[]}],stop:async()=>{},retry:async()=>{if(++attempts===1&&error)throw error;revision++;}};const client=new MonitorConnection(transport,()=>{},()=>{});client.open(context,['a']);return{client,get attempts(){return attempts;}};}
- it('keeps failed decoder recovery after a transient retry IPC error',async()=>{const s=setup({kind:'network',message:'temporary',retryable:true});await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(2000);expect(s.attempts).toBe(1);await vi.advanceTimersByTimeAsync(5000);expect(s.attempts).toBe(2);await vi.advanceTimersByTimeAsync(30000);expect(s.attempts).toBe(2);s.client.close();});
+ it('keeps failed decoder recovery after a transient retry IPC error',async()=>{const s=setup({kind:'network',message:'temporary',retryable:true});await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(5000);expect(s.attempts).toBe(1);await vi.advanceTimersByTimeAsync(15000);expect(s.attempts).toBe(2);await vi.advanceTimersByTimeAsync(30000);expect(s.attempts).toBe(2);s.client.close();});
  it('does not retry a permanent permission failure',async()=>{const s=setup({kind:'permissionDenied',message:'denied',retryable:false});await tick();s.client.decoderFailed('a');await vi.advanceTimersByTimeAsync(60000);expect(s.attempts).toBe(1);s.client.close();});
- it('does not let waiting-frame polling cancel an already failed decoder retry',async()=>{vi.useFakeTimers();let retries=0;const client=new MonitorConnection({create:async()=>'viewer',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],retry:async()=>{retries++;},stop:async()=>{}},()=>{},()=>{});client.open(context,['a']);await tick();client.decoderFailed('a');await vi.advanceTimersByTimeAsync(2000);expect(retries).toBe(1);client.close();});
+ it('does not let waiting-frame polling cancel an already failed decoder retry',async()=>{vi.useFakeTimers();let retries=0;const client=new MonitorConnection({create:async()=>'viewer',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],retry:async()=>{retries++;},stop:async()=>{}},()=>{},()=>{});client.open(context,['a']);await tick();client.decoderFailed('a');await vi.advanceTimersByTimeAsync(5000);expect(retries).toBe(1);client.close();});
 });
 
 describe('monitor wall stall recovery',()=>{
@@ -131,7 +131,7 @@ describe('monitor silent-stream recovery',()=>{
   const transport:MonitorTransport={create:async()=>'group',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],stop:async()=>{},retry};
   const client=new MonitorConnection(transport,()=>{},()=>{});
   client.open(context,['a']);await tick();
-  await vi.advanceTimersByTimeAsync(20000);
+  await vi.advanceTimersByTimeAsync(40000);
   expect(retry).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(8000);
   expect(retry).toHaveBeenCalledTimes(1);
