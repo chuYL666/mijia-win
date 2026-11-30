@@ -35,7 +35,11 @@ export function energySupported(device:Device,panel:DevicePanel|undefined):boole
 }
 /** APK 14846 maps power separately from energy statistics. Never scale both alike. */
 export function outletPowerDivisor(model:string):number {
-  return ['cuco.plug.cp1m','cuco.plug.cp2'].includes(model)?10:model==='zimi.plug.zncz01'?100:1;
+  // chuangmi.plug.212a01 declares electric-power in hundredths of a watt: the spec
+  // labels 5.6 "电功率(单位0.01w)" and its value-range tops out at 6553500, i.e.
+  // 65535.00 W. Reading it unscaled showed a 12 W lamp as ~1200 W.
+  return ['cuco.plug.cp1m','cuco.plug.cp2'].includes(model)?10
+    :model==='zimi.plug.zncz01'||model==='chuangmi.plug.212a01'?100:1;
 }
 export function energySlots(report:EnergyReport):{time:number;value:number|null}[]{
   const first=new Date(report.start*1000),last=new Date(report.end*1000),monthly=report.selection.period==='year';

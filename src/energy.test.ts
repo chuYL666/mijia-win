@@ -41,6 +41,9 @@ it('scales vendor power separately, preserves zero, and never treats invalid rea
  expect(powerReading(panel).value).toBe(12.3);
  expect(outletPowerDivisor('cuco.plug.cp2d')).toBe(1);
  expect(powerReading({...panel,model:'zimi.plug.zncz01'}).value).toBe(1.23);
+ // 5.6 电功率(单位0.01w): a 12.3 W lamp reports 1230, not 12.3.
+ expect(outletPowerDivisor('chuangmi.plug.212a01')).toBe(100);
+ expect(powerReading({...panel,model:'chuangmi.plug.212a01',services:[{...panel.services[0],properties:[{...prop,value:1230}]}]}).value).toBe(12.3);
  prop.value=0;expect(powerReading(panel).value).toBe(0);
  prop.value=-1;expect(powerReading(panel).value).toBeNull();
  prop.value=NaN;expect(powerReading(panel).value).toBeNull();
