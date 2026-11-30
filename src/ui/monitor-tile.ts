@@ -256,7 +256,7 @@ export class Tile {
    if(event.state==='operation-error'&&event.error)this.showNotice(event.error.message);
    if(!cloud)this.events.push(event);
   }
-  if(this.root.dataset.playing!=='true')this.status('connecting');this.updateButtons();this.syncDualLenses();
+  if(this.root.dataset.playing!=='true')this.status(row.state==='preview-paused'?'preview-paused':'connecting');this.updateButtons();this.syncDualLenses();
  }
  private onFrame({lensId,count}:CameraFrameNotice):void{
   if(this.disposed||this.failed||this.resourcePaused)return;
@@ -275,7 +275,7 @@ export class Tile {
  }
  private status(state:string):void {
   this.state.hidden=false;this.spinner.hidden=state!=='connecting';this.retry.hidden=!['error','closed'].includes(state);
-  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='error'?(this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
+  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='preview-paused'?'窗口在后台，画面已暂停':state==='error'?(this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
   this.retry.textContent=state==='closed'?'唤醒摄像机':'重新连接';
   this.root.dataset.state=state;
   if(['offline','closed','error'].includes(state)){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();}this.updateButtons();

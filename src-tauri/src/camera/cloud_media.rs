@@ -12,6 +12,45 @@ use std::{collections::HashMap, sync::{Arc, Mutex}};
 use tokio::sync::{OnceCell, Semaphore};
 use tokio_util::sync::CancellationToken;
 const MAX_VIDEO: usize = 48 * 1024 * 1024;
+/// Cloud playback failures used to surface as one opaque message. Every stage now
+/// leaves a line in the media log, because "unrecognised format" covered a bad
+/// playlist, a rejected key URL and a failed segment join alike.
+fn note(did: &str, stage: &str, detail: impl std::fmt::Display) {
+    crate::monitor_log::write("cloud", format!("did={did} stage={stage} {detail}"));
+}
+/// First lines of a playlist with signed query strings stripped.
+fn brief(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out = String::new();
+    for line in text.lines().take(10) {
+        let line = line.trim();
+        let masked = match line.find('?') {
+            Some(at) => format!("{}?…", &line[..at]),
+            None => line.to_owned(),
+        };
+        if !out.is_empty() {
+            out.push('|');
+        }
+        out.extend(masked.chars().take(120));
+    }
+    out
+}
+/// Which playlist requirements hold, so a rejection names its own cause.
+fn checks(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    [
+        ("header", text.starts_with("#EXTM3U")),
+        ("endlist", text.contains("#EXT-X-ENDLIST")),
+        ("aes128", text.contains("METHOD=AES-128")),
+        ("iv", text.contains("IV=0x")),
+        ("extinf", text.contains("#EXTINF")),
+        ("plain", text.lines().any(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))),
+    ]
+    .iter()
+    .map(|(name, ok)| if *ok { (*name).to_owned() } else { format!("NO-{name}") })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
 #[derive(Serialize)]
 pub struct Video {
     session: String,
@@ -28,11 +67,20 @@ pub(crate) struct Playback {
     did: String,
     cloud: Arc<Cloud>,
     manifest: Manifest,
+    /// Short clips play as one file. Handing the player several sources makes it
+    /// swap `<video src>` at every boundary, and each swap blacks the picture for
+    /// a frame or two — the "flicker every few seconds" of an event clip.
+    single: bool,
     key: OnceCell<Vec<u8>>,
     closed: CancellationToken,
     requests: Mutex<[Option<(u32, CancellationToken)>; 2]>,
     slots: Arc<Semaphore>,
 }
+
+/// A clip this short is fetched in full before playback instead of streamed part
+/// by part, so the whole event plays on one continuous source.
+const SINGLE_PART_SECONDS: f64 = 30.;
+const SINGLE_PART_SEGMENTS: usize = 6;
 
 impl PlaybackSessions {
     pub(crate) fn open(
@@ -44,9 +92,13 @@ impl PlaybackSessions {
         if sessions.len() >= 4 {
             return Err(AppError::new("cloudVideoBusy", "云录像连接繁忙，请重试。", true));
         }
-        let parts = manifest.durations.clone();
+        let total: f64 = manifest.durations.iter().sum();
+        let single = manifest.segments.len() > 1
+            && manifest.segments.len() <= SINGLE_PART_SEGMENTS
+            && total <= SINGLE_PART_SECONDS;
+        let parts = if single { vec![total] } else { manifest.durations.clone() };
         sessions.insert(session.clone(), Arc::new(Playback {
-            owner, home, generation, did, cloud, manifest, key: OnceCell::new(),
+            owner, home, generation, did, cloud, manifest, single, key: OnceCell::new(),
             closed: CancellationToken::new(), requests: Mutex::new([None, None]),
             slots: Arc::new(Semaphore::new(2)),
         }));
@@ -95,12 +147,36 @@ impl Playback {
             result = async {
                 let permit = self.slots.clone().acquire_owned().await.map_err(|_| AppError::stale())?;
                 let key = self.key.get_or_try_init(|| self.manifest.key(&self.cloud, device)).await?;
-                let bytes = self.manifest.part(&self.cloud, device, index, key).await?;
-                let remux = tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    super::cloud_mp4::join(vec![bytes])
-                });
-                remux.await.map_err(|_| AppError::protocol())?
+                let bytes = if self.single {
+                    // One file for the whole event: fetching every segment here keeps the
+                    // player on a single source, so nothing blinks between segments.
+                    self.manifest
+                        .all(&self.cloud, device, index, key)
+                        .await
+                        .inspect_err(|error| note(&self.did, "all", format!("kind={} msg={}", error.kind, error.message)))?
+                } else {
+                    let bytes = self
+                        .manifest
+                        .part(&self.cloud, device, index, key)
+                        .await
+                        .inspect_err(|error| note(&self.did, "part", format!("index={index} kind={} msg={}", error.kind, error.message)))?;
+                    let size = bytes.len();
+                    let remux = tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        super::cloud_mp4::join(vec![bytes])
+                    });
+                    return match remux.await {
+                        Ok(result) => result.inspect_err(|error| {
+                            note(&self.did, "join", format!("index={index} bytes={size} kind={} msg={}", error.kind, error.message))
+                        }),
+                        Err(error) => {
+                            note(&self.did, "join", format!("index={index} bytes={size} task failed {error}"));
+                            Err(AppError::protocol())
+                        }
+                    };
+                };
+                drop(permit);
+                Ok(bytes)
             } => result,
         }
     }
@@ -150,8 +226,13 @@ pub(crate) struct Manifest {
     durations: Vec<f64>,
 }
 fn manifest(bytes: &[u8]) -> Result<Manifest> {
-    let text = std::str::from_utf8(bytes).map_err(|_| AppError::protocol())?;
-    if !text.starts_with("#EXTM3U") || !text.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
+    // A UTF-8 BOM in front of the header is harmless and must not read as a bad playlist.
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| AppError::protocol())?
+        .trim_start_matches('\u{feff}');
+    // `#EXT-X-ENDLIST` only marks the playlist as finished; every event clip is a
+    // completed recording, and models that omit it were rejected outright before.
+    if !text.starts_with("#EXTM3U") {
         return Err(AppError::protocol());
     }
     let mut key = None;
@@ -209,7 +290,20 @@ fn manifest(bytes: &[u8]) -> Result<Manifest> {
     })
 }
 pub(crate) async fn prepare(cloud: &Cloud, device: &Device, date: &str, id: &str) -> Result<Manifest> {
-    let manifest = manifest(&playlist(cloud, device, date, id).await?)?;
+    let did = device.control_did();
+    let bytes = playlist(cloud, device, date, id)
+        .await
+        .inspect_err(|error| note(did, "playlist", format!("kind={} msg={}", error.kind, error.message)))?;
+    note(did, "playlist", format!("date={date} id={id} bytes={} head={}", bytes.len(), brief(&bytes)));
+    let manifest = manifest(&bytes).inspect_err(|error| {
+        note(did, "manifest", format!("rejected kind={} {} head={}", error.kind, checks(&bytes), brief(&bytes)));
+    })?;
+    note(did, "manifest", format!(
+        "segments={} seconds={:.1} key={}",
+        manifest.segments.len(),
+        manifest.durations.iter().sum::<f64>(),
+        brief(manifest.key.as_bytes())
+    ));
     // Validate the complete response before requesting any signed resource.
     asset_url(
         &cloud.credentials.region,
@@ -217,7 +311,8 @@ pub(crate) async fn prepare(cloud: &Cloud, device: &Device, date: &str, id: &str
         device,
         &manifest.key,
         true,
-    )?;
+    )
+    .inspect_err(|error| note(did, "key-url", format!("kind={} url={}", error.kind, brief(manifest.key.as_bytes()))))?;
     for segment in &manifest.segments {
         asset_url(
             &cloud.credentials.region,
@@ -225,7 +320,8 @@ pub(crate) async fn prepare(cloud: &Cloud, device: &Device, date: &str, id: &str
             device,
             segment,
             false,
-        )?;
+        )
+        .inspect_err(|error| note(did, "segment-url", format!("kind={} url={}", error.kind, brief(segment.as_bytes()))))?;
     }
     Ok(manifest)
 }
@@ -237,6 +333,18 @@ impl Manifest {
             return Err(AppError::new("cloudVideoKey", "云端录像暂时无法取得播放密钥。", true));
         }
         Ok(key)
+    }
+
+    /// Every segment of the event joined into one file, for single-source playback.
+    async fn all(&self, cloud: &Cloud, device: &Device, index: usize, key: &[u8]) -> Result<Vec<u8>> {
+        if index != 0 {
+            return Err(AppError::protocol());
+        }
+        let mut segments = Vec::with_capacity(self.segments.len());
+        for position in 0..self.segments.len() {
+            segments.push(self.part(cloud, device, position, key).await?);
+        }
+        super::cloud_mp4::join(segments)
     }
 
     async fn part(&self, cloud: &Cloud, device: &Device, index: usize, key: &[u8]) -> Result<Vec<u8>> {

@@ -743,6 +743,21 @@ impl Sessions {
                                 stream.quality_keyframes = 0;
                             }
                             was_suppressed = suppress_preview;
+                            // A suppressed preview used to go completely silent: the viewer saw a
+                            // connection that never produced a frame and tore it down every 50 s,
+                            // rebuilding a group that was never allowed to publish anything.
+                            crate::monitor_log::write(
+                                "worker",
+                                format!(
+                                    "did={} preview suppressed={suppress_preview} background={background}",
+                                    log_did
+                                ),
+                            );
+                            let _ = tx.try_send(Event::state(if suppress_preview {
+                                "preview-paused"
+                            } else {
+                                "preview-resumed"
+                            }));
                         }
                         let talking = controls.is_talking();
                         if talking != was_talking {

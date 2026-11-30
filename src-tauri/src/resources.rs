@@ -188,6 +188,18 @@ impl Resources {
             native::Scene::unknown()
         };
         let desktop_hover = widgets.as_ref().and_then(|w| w.desktop_hover_target());
+        // The wall is its own window. Treating "main window hidden" as "the app is in the
+        // background" withheld every camera preview from a wall that was plainly on screen,
+        // so all tiles went black while their workers kept pulling frames.
+        let wall_showing = app
+            .get_webview_window(crate::monitor_host::LABEL)
+            .is_some_and(|w| {
+                w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false)
+            });
+        #[cfg(windows)]
+        let locked = scene.locked();
+        #[cfg(not(windows))]
+        let locked = false;
         for (label, rects, busy) in targets {
             let Some(window) = app.get_webview_window(&label) else {
                 continue;
@@ -203,15 +215,15 @@ impl Resources {
             let visible =
                 window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false);
             let monitor_background = (label == "main").then(|| {
-                #[cfg(windows)]
-                let locked = scene.locked();
-                #[cfg(not(windows))]
-                let locked = false;
-                monitor_background(
-                    window.is_visible().unwrap_or(true),
-                    window.is_minimized().unwrap_or(false),
-                    locked,
-                )
+                if wall_showing {
+                    locked
+                } else {
+                    monitor_background(
+                        window.is_visible().unwrap_or(true),
+                        window.is_minimized().unwrap_or(false),
+                        locked,
+                    )
+                }
             });
             let visible_cards = if label == "main" {
                 None

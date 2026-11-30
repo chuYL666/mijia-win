@@ -366,7 +366,11 @@ impl Group {
 }
 impl Registry {
     pub(crate) fn set_background(&self, background: bool) {
-        self.background.store(background, Ordering::Release);
+        if self.background.swap(background, Ordering::AcqRel) != background {
+            // Preview suppression is invisible in the media log otherwise, and a stuck
+            // `true` here is indistinguishable from cameras that stopped sending.
+            crate::monitor_log::write("resources", format!("monitor background={background}"));
+        }
     }
     pub fn require_member(&self,target:&actions::Target)->Result<()> {
         let group=self.group(&target.home_id,target.generation,&target.viewer_id)?;
@@ -602,6 +606,12 @@ impl Registry {
                         e.permit = None;
                     } else if event.state == "media" {
                         e.state = "live".into();
+                    } else if event.state == "preview-paused" {
+                        // The worker keeps reading the device but withholds frames. Reporting that
+                        // as its own state stops the wall from reading it as a stalled camera and
+                        // rebuilding a group that was never allowed to publish.
+                        e.state = "preview-paused".into();
+                        e.error = None;
                     }
                 }
                 if matches!(e.state.as_str(), "live" | "error" | "offline" | "closed") {
