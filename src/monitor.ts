@@ -37,7 +37,7 @@ export class MonitorConnection {
  private starting?:Promise<string>;private retries=new Map<string,ReturnType<typeof setTimeout>>();private attempts=new Map<string,number>();private retrying=new Set<string>();private revisions=new Map<string,number>();
  private stopped:Promise<unknown>=Promise.resolve();private decoderFailures=new Set<string>();private readFailures=0;
  private pollTimer?:ReturnType<typeof setTimeout>;private pollingPaused=false;private pollVersion=0;private readingEpoch?:number;private dids:string[]=[];private sessions=0;private lastPollAt=0;
- private waitingSince=new Map<string,number>();
+ private waitingSince=new Map<string,{state:string;since:number}>();
  /** Bumped whenever the underlying group is recreated, so tiles resync their revision. */
  get generation():number{return this.sessions;}
  constructor(private transport:MonitorTransport,private rows:(rows:MonitorRow[])=>void,private error:(error:unknown)=>void,
@@ -78,9 +78,15 @@ export class MonitorConnection {
     else if(row.state==='offline'||['connecting','waiting-frame'].includes(row.state)&&!this.decoderFailures.has(row.did)){
      // A stream can authenticate and then never deliver a frame; that used to park here forever.
      if(this.decoderFailures.has(row.did)){this.waitingSince.delete(row.did);this.cancelRetry(row.did);continue;}
-     const since=this.waitingSince.get(row.did)??Date.now();
-     if(!this.waitingSince.has(row.did))this.waitingSince.set(row.did,since);
-     if(Date.now()-since>45000){this.waitingSince.delete(row.did);this.retryStream(row.did);continue;}
+     const phase=this.waitingSince.get(row.did);
+     // Each phase owns its own budget. Punching through a bad link legitimately needs
+     // ~50 s (relay list 10 s, punch 20+15 s, auth 15 s) and a first frame another 35 s.
+     // A single 45 s deadline killed healthy reconnects mid-handshake, and because the
+     // clock never restarted when `connecting` became `waiting-frame`, a stream that had
+     // only just authenticated was torn down again a few seconds later.
+     const since=phase?.state===row.state?phase.since:Date.now();
+     this.waitingSince.set(row.did,{state:row.state,since});
+     if(Date.now()-since>(row.state==='connecting'?80000:50000)){this.waitingSince.delete(row.did);this.retryStream(row.did);continue;}
      this.cancelRetry(row.did);
     }
     else {const delay=monitorRetryDelay(row.error??undefined,row.state,this.attempts.get(row.did)??0);if(delay!==undefined&&!this.retries.has(row.did)&&!this.retrying.has(row.did))this.retries.set(row.did,setTimeout(()=>{this.retries.delete(row.did);this.retry(row.did);},delay));}
@@ -113,6 +119,8 @@ export class MonitorConnection {
  }
  /** Forces a fresh stream for one camera without touching its neighbours. */
  retryStream(did:string):void{  this.decoderFailures.delete(did);this.cancelRetry(did);this.retrying.delete(did);
+  // A retry is a different attempt: keep the phase clock from expiring the new one instantly.
+  this.waitingSince.delete(did);
   if(!this.retries.has(did))this.retry(did);
  }
  /** Last resort for a tile that stayed black through repeated single-camera retries:

@@ -131,11 +131,29 @@ describe('monitor silent-stream recovery',()=>{
   const transport:MonitorTransport={create:async()=>'group',read:async()=>[{did:'a',revision:1,state:'waiting-frame',events:[]}],stop:async()=>{},retry};
   const client=new MonitorConnection(transport,()=>{},()=>{});
   client.open(context,['a']);await tick();
-  await vi.advanceTimersByTimeAsync(40000);
+  await vi.advanceTimersByTimeAsync(48000);
   expect(retry).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(8000);
+  await vi.advanceTimersByTimeAsync(4000);
   expect(retry).toHaveBeenCalledTimes(1);
   expect(retry.mock.calls[0]).toEqual([{...context,homeId:'h'},'group','a']);
+  client.close();await tick();
+ });
+ it('restarts the first-frame clock when a stream moves from connecting to waiting-frame',async()=>{
+  vi.useFakeTimers();
+  let state='connecting';
+  const retry=vi.fn(async()=>{});
+  const transport:MonitorTransport={create:async()=>'group',read:async()=>[{did:'a',revision:1,state,events:[]}],stop:async()=>{},retry};
+  const client=new MonitorConnection(transport,()=>{},()=>{});
+  client.open(context,['a']);await tick();
+  // A slow punch is still inside its own budget, so it must not be torn down.
+  await vi.advanceTimersByTimeAsync(50000);
+  expect(retry).not.toHaveBeenCalled();
+  state='waiting-frame';
+  await vi.advanceTimersByTimeAsync(20000);
+  // Only 20 s into the first-frame phase, not 70 s into a shared clock.
+  expect(retry).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(32000);
+  expect(retry).toHaveBeenCalledTimes(1);
   client.close();await tick();
  });
  it('escalates a still-black tile into a whole-group rebuild',async()=>{

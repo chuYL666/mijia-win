@@ -668,6 +668,25 @@ impl Sessions {
                 }
                 let _ = tx.try_send(Event::state("authenticated"));
                 worker_authenticated.store(started.elapsed().as_millis() as u64, Ordering::Release);
+                // Record the route and how long each phase took. Without this a wall that never
+                // gets a picture is indistinguishable from one that is still punching.
+                if let Some(monitor) = config.startup.as_ref() {
+                    let (route, connected, auth) = monitor
+                        .timings
+                        .lock()
+                        .map(|t| (t.route, t.connected_ms, t.authenticated_ms))
+                        .unwrap_or((None, None, None));
+                    crate::monitor_log::write(
+                        "worker",
+                        format!(
+                            "did={} authenticated route={} connect={}ms auth={}ms",
+                            log_did,
+                            route.unwrap_or("-"),
+                            connected.unwrap_or(0),
+                            auth.unwrap_or(0)
+                        ),
+                    );
+                }
                 if let Some(monitor) = &config.startup {
                     config.quality = if monitor.background.load(Ordering::Acquire) {
                         monitor.lowest_quality
@@ -958,7 +977,18 @@ impl Sessions {
                     ..Event::state("error")
                 }
             } else {
-                crate::monitor_log::write("worker", format!("did={} stopped cleanly", log_did));
+                // Tell a clean stop apart from one cut short mid-handshake: `authenticated=0`
+                // means the viewer gave up before the punch finished, `last_frame=0` means it
+                // authenticated but the camera never sent a picture.
+                crate::monitor_log::write(
+                    "worker",
+                    format!(
+                        "did={} stopped cleanly authenticated={}ms last_frame={}ms",
+                        log_did,
+                        worker_authenticated.load(Ordering::Acquire),
+                        worker_frame.load(Ordering::Acquire)
+                    ),
+                );
                 Event::state("stopped")
             };
             // Terminal diagnostics must survive a full media queue. Otherwise

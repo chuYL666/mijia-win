@@ -199,7 +199,12 @@ export class MonitorWall {
   for(const [did,tile] of this.tiles){
    const since=this.stateSince.get(did);
    if(!since||(since.state!=='connecting'&&since.state!=='waiting-frame'))continue;
-   if(now-since.since<(tile.protectedWork?150000:45000))continue;
+   // The backend needs up to ~50 s to punch through a bad link (relay list 10 s,
+   // punch 20+15 s, auth 15 s) and then up to 35 s for a first frame. A flat 45 s
+   // deadline here tore the group down mid-handshake, so the rebuild restarted from
+   // zero and the wall stayed black for as long as the network stayed bad.
+   const budget=tile.protectedWork?180000:since.state==='connecting'?80000:50000;
+   if(now-since.since<budget)continue;
    stuck=true;break;
   }
   // Nothing is wedged, so the next repair may again be as quick as a wall reopen.
