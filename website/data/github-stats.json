@@ -1,10 +1,10 @@
 {
   "repository": "chuYL666/mijia-win",
   "stars": 1,
-  "downloads": 0,
+  "downloads": 2,
   "latestRelease": {
-    "tag": "v0.2.0",
-    "portable": "https://github.com/chuYL666/mijia-win/releases/download/v0.2.0/mijia-desktop-0.2.0-portable.zip"
+    "tag": "v0.2.1",
+    "portable": "https://github.com/chuYL666/mijia-win/releases/download/v0.2.1/mijia-desktop-0.2.1-portable.zip"
   },
-  "updatedAt": "2026-11-29T15:39:17Z"
+  "updatedAt": "2026-11-30T05:37:43.155Z"
 }
