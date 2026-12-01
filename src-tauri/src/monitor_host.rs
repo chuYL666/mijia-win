@@ -39,6 +39,10 @@ pub async fn open(app: &tauri::AppHandle, owner: &tauri::WebviewWindow) -> Resul
             .min_inner_size(MINIMUM.0, MINIMUM.1)
             .resizable(true)
             .maximizable(true)
+            // The wall draws its own titlebar (household switch, exit, window
+            // controls), exactly like the main window. Keeping the native frame
+            // would stack a second set of minimize/maximize/close buttons.
+            .decorations(false)
             .center()
             // The wall paints black on purpose; the native background matches it
             // so the window never flashes white before the first frame.

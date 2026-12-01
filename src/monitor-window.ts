@@ -15,6 +15,9 @@ import {element} from './ui/dom';
 import type {MonitorCatalog} from './monitor-catalog';
 
 setupDesktopFrame();
+// The wall keeps the shared frame but names its own window in the titlebar.
+const frameTitle=document.querySelector<HTMLElement>('.desktop-title-drag>span');
+if(frameTitle)frameTitle.textContent='米家监控';
 window.addEventListener('monitor-exit',()=>exit());
 
 const REFRESH_MS=60000;

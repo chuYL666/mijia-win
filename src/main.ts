@@ -586,11 +586,11 @@ export class App {
     outlet: device => this.renderOutletPage(device),
   };
 
-  /** 启动后自动检查一次，之后每 6 小时复查；失败保持静默，不打断使用。 */
+  /** 启动后自动检查一次（5 秒后），之后每 6 小时复查；失败保持静默，不打断使用。 */
   private scheduleUpdateCheck():void{
     if(this.updateCheckBoot)clearTimeout(this.updateCheckBoot);
     if(this.updateCheckTimer)clearInterval(this.updateCheckTimer);
-    this.updateCheckBoot=setTimeout(()=>{void this.runUpdateCheck();},9000);
+    this.updateCheckBoot=setTimeout(()=>{void this.runUpdateCheck();},5000);
     this.updateCheckTimer=setInterval(()=>{void this.runUpdateCheck();},6*60*60*1000);
   }
 
