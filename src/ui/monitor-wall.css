@@ -36,10 +36,10 @@
 .monitor-detail>.device-stage>.device-page{width:100%;height:100%;max-width:none;max-height:none;flex:none;aspect-ratio:auto;box-shadow:none}
 
 .monitor-tile>.device-stage[data-video-state=error] .camera-video-overlay,.monitor-tile[data-playing=true]>.device-stage[data-video-state=decoder-wait] .camera-video-overlay{display:flex!important}.monitor-tile>.device-stage .camera-video-overlay .camera-state{font-size:12px}
-.monitor-test-button{position:absolute;z-index:14;right:10px;top:10px;width:auto;min-width:34px;padding:5px 9px;border-radius:6px;background:#151515d9;color:#fff;font-size:12px;line-height:18px;opacity:0;visibility:hidden;transform:translateY(-4px);pointer-events:none;transition:opacity var(--motion-fast),transform var(--motion-fast),visibility var(--motion-fast)}
-.monitor-tile:hover .monitor-test-button,.monitor-tile:focus-within .monitor-test-button{opacity:1;visibility:visible;transform:none;pointer-events:auto}
-.monitor-test-button:focus-visible{opacity:1;visibility:visible;transform:none;pointer-events:auto}
-.monitor-recording-mark{left:auto;right:10px;top:46px;background:#d72b35e8;font-variant-numeric:tabular-nums;pointer-events:none}.monitor-recording-mark~.monitor-talking-mark{top:82px}.monitor-tile>.device-stage .camera-recording-status,.monitor-tile>.device-stage .camera-recording-notice{display:none!important}
+.monitor-test-button{position:absolute;z-index:14;right:10px;top:50%;width:auto;min-width:34px;padding:5px 9px;border-radius:6px;background:#151515d9;color:#fff;font-size:12px;line-height:18px;opacity:0;visibility:hidden;transform:translate(6px,-50%);pointer-events:none;transition:opacity var(--motion-fast),transform var(--motion-fast),visibility var(--motion-fast)}
+.monitor-tile:hover .monitor-test-button,.monitor-tile:focus-within .monitor-test-button{opacity:1;visibility:visible;transform:translate(0,-50%);pointer-events:auto}
+.monitor-test-button:focus-visible{opacity:1;visibility:visible;transform:translate(0,-50%);pointer-events:auto}
+.monitor-recording-mark{left:auto;right:10px;top:10px;background:#d72b35e8;font-variant-numeric:tabular-nums;pointer-events:none}.monitor-recording-mark~.monitor-talking-mark{top:46px}.monitor-tile>.device-stage .camera-recording-status,.monitor-tile>.device-stage .camera-recording-notice{display:none!important}
 
 @container(max-width:480px){.monitor-tile-footer{left:5px;right:5px;bottom:5px;gap:8px}.monitor-tile-tools{gap:1px}.monitor-tile-button{width:28px;height:28px;padding:4px}.monitor-quality-button{width:auto;min-width:38px}.monitor-name{font-size:12px}}
 .monitor-pagination{position:absolute;z-index:24;left:50%;bottom:8px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:8px;background:#141414e6;color:#fff;font-size:12px;font-variant-numeric:tabular-nums}

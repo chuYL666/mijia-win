@@ -64,7 +64,7 @@ export class ApplicationSettingsController{
   if(actions.childElementCount)overview.append(actions);overview.hidden=!result.childElementCount&&!actions.childElementCount;card.append(overview);
   if(status.notes&&status.latestVersion&&status.latestVersion!==status.currentVersion){const notes=element('details','settings-update-notes');notes.open=this.aboutNotesOpen;notes.addEventListener('toggle',()=>{this.aboutNotesOpen=notes.open;});notes.append(element('summary','',`版本 ${status.latestVersion} 更新内容`),element('p','',status.notes.slice(0,16000)));card.append(notes);}
   const footer=element('footer','settings-about-description');
-  for(const [label,page,glyph]of [['GitHub','github','link'],['问题反馈','issues','info']]as const){const action=button(label,'settings-action settings-about-link',()=>{void this.updateAction(()=>api.openAppProject(page));});action.prepend(icon(glyph));footer.append(action);}
+  for(const [label,page,glyph]of [['GitHub','github','link'],['问题反馈','feedback','info']]as const){const action=button(label,'settings-action settings-about-link',()=>{void this.updateAction(()=>api.openAppProject(page));});action.prepend(icon(glyph));footer.append(action);}
   const history=button('更新日志','settings-action settings-about-link',()=>{void this.updateAction(()=>api.openAppReleaseNotes());});history.prepend(icon('records'));history.dataset.focusKey='app-update-history';footer.append(history);card.append(footer);
   return card;
  }

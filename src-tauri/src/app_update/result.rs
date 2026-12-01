@@ -83,13 +83,35 @@ pub fn acknowledge_app_update(id: String) -> Result<()> {
 pub fn open_app_release_notes() -> Result<()> {
     open_project_url("https://github.com/chuYL666/mijia-win/releases")
 }
+/// Feedback goes to the maintainer's mailbox; the app has no server of its own.
+const FEEDBACK_MAIL: &str = "1290052077@qq.com";
+
 #[tauri::command]
 pub fn open_app_project(page: String) -> Result<()> {
-    open_project_url(match page.as_str() {
-        "github" => "https://github.com/chuYL666/mijia-win",
-        "issues" => "https://github.com/chuYL666/mijia-win/issues",
-        _ => return Err(issue("无效的项目链接。")),
-    })
+    match page.as_str() {
+        "github" => open_project_url("https://github.com/chuYL666/mijia-win"),
+        "feedback" => open_feedback_mail(),
+        _ => Err(issue("无效的项目链接。")),
+    }
+}
+fn open_feedback_mail() -> Result<()> {
+    let subject = encode_mail("米家Desktop 问题反馈");
+    let body = encode_mail("问题描述：\n\n复现步骤：\n\n涉及的设备型号：\n\n应用版本：");
+    crate::platform_paths::open_browser(&format!(
+        "mailto:{FEEDBACK_MAIL}?subject={subject}&body={body}"
+    ))
+    .map_err(|_| issue("系统没有找到可用的邮件客户端，请把问题发到 1290052077@qq.com。"))
+}
+/// `mailto` needs ASCII: every non-unreserved byte becomes %XX, line breaks too.
+fn encode_mail(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 fn open_project_url(url: &str) -> Result<()> {
     crate::platform_paths::open_browser(url).map_err(|_| issue("无法打开更新日志。"))
