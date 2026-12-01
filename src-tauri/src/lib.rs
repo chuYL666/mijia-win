@@ -70,6 +70,7 @@ pub mod preferences;
 pub mod purifier;
 pub mod purifier_options;
 pub mod router;
+mod scale;
 pub mod speaker;
 pub mod spec;
 pub mod state;
@@ -495,9 +496,23 @@ mod desktop {
     #[tauri::command]
     async fn scale_history(
         state: tauri::State<'_, AppState>,
-        days: Option<u32>,
-    ) -> Result<Vec<crate::health::BodyRecord>> {
-        Box::pin(state.scale_history(days.unwrap_or(120))).await
+        home_id: String,
+        generation: u64,
+        did: String,
+        query: crate::scale::Query,
+    ) -> Result<crate::scale::History> {
+        Box::pin(state.scale_history(home_id, generation, did, query)).await
+    }
+
+    #[tauri::command]
+    async fn change_scale_pending(
+        state: tauri::State<'_, AppState>,
+        home_id: String,
+        generation: u64,
+        did: String,
+        change: crate::scale::pending::Change,
+    ) -> Result<()> {
+        Box::pin(state.change_scale_pending(home_id, generation, did, change)).await
     }
     #[tauri::command]
     async fn monitor_catalog(state:tauri::State<'_,AppState>,force:bool)->Result<crate::monitor_catalog::View>{Box::pin(state.monitor_catalog_view(force)).await}
@@ -1461,6 +1476,7 @@ mod desktop {
                 monitor_window_home,
                 camera_diagnostic_log,
                 scale_history,
+                change_scale_pending,
                 monitor_detail_open,
                 monitor_detail_command,
                 monitor_detail_microphone,

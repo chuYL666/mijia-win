@@ -34,11 +34,18 @@ describe('purifier filter cartridges',()=>{
   const filters=purifierFilters(lx32 as unknown as DevicePanel);
   expect(filters.map(filter=>[filter.life.siid,filter.life.value,filter.left?.value])).toEqual([[3,91,657],[5,58,1044]]);
  });
- it('uses the firmware description when it names the cartridge',()=>{
+ it('names each cartridge the way the phone app does',()=>{
   const panel=dualCartridge();
   panel.services[1].description='PPC Filter';
   panel.services[3].description='RO 800 Filter Service';
-  expect(purifierFilters(panel).map(filter=>filter.label)).toEqual(['复合滤芯','反渗透滤芯']);
+  expect(purifierFilters(panel).map(filter=>filter.label)).toEqual(['复合滤芯 PPC','RO800G 反渗透滤芯']);
+ });
+ it('keeps the membrane capacity so two RO cartridges stay distinguishable',()=>{
+  const panel=dualCartridge();
+  panel.services[1].description='复合滤芯';
+  panel.services[3].description='400G反渗透滤芯';
+  const labels=purifierFilters(panel).map(filter=>filter.label);
+  expect(labels).toEqual(['复合滤芯 PPC','RO400G 反渗透滤芯']);
  });
  it('keeps a cartridge whose firmware omitted the read access flag',()=>{
   const panel=dualCartridge();

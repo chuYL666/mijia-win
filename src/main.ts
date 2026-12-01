@@ -87,6 +87,7 @@ import { bindScrollStrip } from './ui/scroll-strip';
 import {PurifierCommands,newPurifierView,type PurifierView} from './purifier';
 import {purifierPage} from './ui/purifier-page';
 import {scalePage} from './ui/scale-page';
+import {ScaleHistoryState} from './scale-history';
 import {purifierSettingsPage} from './ui/purifier-settings-page';
 import {PurifierOptions} from './purifier-options';
 import {purifierGuidePage} from './ui/purifier-guide';
@@ -229,6 +230,8 @@ export class App {
       submitPanelControl(context,()=>this.transport.changeSpeaker(context,change)),action:(context,action)=>
       submitPanelControl(context,()=>this.transport.runAction(context,action.siid,action.aiid,[]))},
       ()=>{if(speakerMetadataSupported(this.currentDevice()?.model??''))this.render(true);},e=>this.handleSessionError(e));
+    this.scaleHistory = new ScaleHistoryState(this.transport.scaleHistory,
+      ()=>{if(this.currentDevice()?.model&&this.context)this.render(true);},e=>this.handleSessionError(e),this.transport.changeScalePending);
     this.bathHeater = new BathHeaterState({read:this.transport.bathHeater,change:this.transport.changeBathHeater},()=>{if(this.currentDevice()?.model===bathHeaterModel)this.render(true)},e=>this.handleSessionError(e));
     this.fryer = new FryerState({read:this.transport.fryer,change:this.transport.changeFryer},()=>{if(this.currentDevice()?.model===fryerModel&&!this.fryerView.picker&&!this.fryerView.confirmation)this.render(true);},e=>this.handleSessionError(e));
     this.ceilingFan = new CeilingFanState({read:this.transport.ceilingFan,change:this.transport.changeCeilingFan},()=>{if(this.currentDevice()?.model===ceilingFanModel)this.render(true)},e=>this.handleSessionError(e));
@@ -438,6 +441,7 @@ export class App {
   private context: DeviceContext | undefined;
   private panel: DevicePanel | undefined;
   private speaker:SpeakerState;
+  private scaleHistory:ScaleHistoryState;
   private bathHeater:BathHeaterState;
   private fryerView:FryerView={};
   private fryer:FryerState;
@@ -1653,6 +1657,7 @@ export class App {
     this.panelNotice = undefined; this.panelLoading = false; this.controlBusy = false;
     this.panelIsCached=false;this.panelCachedAt=null;this.panelHasCachedState=false;
     this.speaker.close();
+    this.scaleHistory.close();
     this.curtainMotion.detach();
   }
 
@@ -1691,6 +1696,7 @@ export class App {
     this.propertyOps.setActive(true);
     const detail=applianceDetailCategory(device);
     if(unavailableApplianceDetail(detail,device.model)){this.panelLoading=false;this.render();return;}
+    if(detail==='scale'){void this.scaleHistory.open(context,device.model);}
     if(isIrRemote(device.model)){this.panelLoading=false;this.deviceOpening.begin();this.irRemote.bind(context,device.model,JSON.stringify([this.session?.region,this.session?.userId]));void this.irRemote.read();this.render();return;}
     if(device.model===vacuumModel){this.panelLoading=false;this.deviceOpening.begin();this.vacuum.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.vacuum.read();this.render();return;}
     const cached=this.devicePreviewCache.get(this.deviceCacheKey(device,context));
@@ -1996,8 +2002,9 @@ export class App {
       if(simpleLivingDetail(appliance)&&panel)
         return this.withUiResourceMetadata(livingDetailPage({device:washer,panel,category:appliance,back,
           artwork:()=>this.deviceArtwork(washer,'',3,true),control:node=>this.control(node,washer)}));
-      if(appliance==='scale'&&panel)
-        return this.withUiResourceMetadata(scalePage({device:washer,panel,back,history:()=>api.scaleHistory()}));
+      if(appliance==='scale')
+        return this.withUiResourceMetadata(scalePage(washer,this.scaleHistory,()=>this.deviceArtwork(washer,'',3,true),back,
+          this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined));
       if(appliance==='curtain'&&panel){
         const content=this.renderCurtainPage(washer);
         if(!content.querySelector('.native-card'))return this.withUiResourceMetadata(deviceUnavailablePage(washer,back));

@@ -21,6 +21,8 @@ mod home_card_presentation_state;
 mod inventory_state;
 #[path = "state_assistant.rs"]
 mod assistant_state;
+#[path = "state_scale.rs"]
+mod scale_state;
 
 #[path = "state_bath_heater.rs"]
 mod bath_heater_state;
@@ -52,15 +54,16 @@ pub struct AppState {
     vacuum_write: Arc<Mutex<()>>,
     camera_exports: Arc<crate::camera::saved_media::Exports>,
     pub(crate) cloud_playbacks: Arc<crate::camera::cloud_media::PlaybackSessions>,
-    inner: Mutex<Inner>,
+    pub(crate) inner: Mutex<Inner>,
     inventory_time: Mutex<Option<(String, std::time::Instant)>>,
-    specs: Arc<SpecRepository>,
+    pub(crate) specs: Arc<SpecRepository>,
     pub(crate) property_intents: Arc<crate::mcp_core::intent::Intents>,
     light_settings_write: Arc<Mutex<()>>,
     light_favorites_write: Arc<Mutex<()>>,
     local_preferences: Arc<Mutex<()>>,
     washer_program_write: Arc<Mutex<HashMap<String, WasherCommandRecord>>>,
     purifier_write: Arc<Mutex<()>>,
+    scale_pending_write: Arc<Mutex<()>>,
     airer_write: Arc<Mutex<()>>,
     fridge_write: Arc<Mutex<()>>,
     bath_heater_write: Arc<Mutex<()>>,
@@ -81,7 +84,7 @@ pub struct AppState {
     property_writes: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     ui_resources: Arc<crate::ui_resources::UiResourceRepository>,
 }
-struct Inner {
+pub(crate) struct Inner {
     auth_epoch: Arc<std::sync::atomic::AtomicU64>,
     auth_version: u64,
     monitor_alive: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -89,10 +92,10 @@ struct Inner {
     boot_error: Option<AppError>,
     login: Option<Arc<LoginAttempt>>,
     epoch: u64,
-    generation: u64,
-    selected: Option<String>,
-    homes: Vec<Home>,
-    devices: Vec<Device>,
+    pub(crate) generation: u64,
+    pub(crate) selected: Option<String>,
+    pub(crate) homes: Vec<Home>,
+    pub(crate) devices: Vec<Device>,
     panels: HashMap<String, DevicePanel>,
     panel_updated_at: HashMap<String, u64>,
     state_revision: u64,
@@ -402,6 +405,7 @@ impl AppState {
             local_preferences: self.local_preferences.clone(),
             washer_program_write: self.washer_program_write.clone(),
             purifier_write: self.purifier_write.clone(),
+            scale_pending_write: self.scale_pending_write.clone(),
             airer_write: self.airer_write.clone(),
             fridge_write: self.fridge_write.clone(),
             bath_heater_write: self.bath_heater_write.clone(),
@@ -479,7 +483,7 @@ impl AppState {
         };
         Self::with_session(cloud, boot_error)
     }
-    fn with_session(cloud: Option<Arc<Cloud>>, boot_error: Option<AppError>) -> Result<Self> {
+    pub(crate) fn with_session(cloud: Option<Arc<Cloud>>, boot_error: Option<AppError>) -> Result<Self> {
         Ok(Self {
             assistant: Arc::new(crate::cloud_assistant::Authorization::production()?),
             card_changes: tokio::sync::broadcast::channel(128).0,
@@ -499,6 +503,7 @@ impl AppState {
             local_preferences: Arc::new(Mutex::new(())),
             washer_program_write: Arc::new(Mutex::new(HashMap::new())),
             purifier_write: Arc::new(Mutex::new(())),
+            scale_pending_write: Arc::new(Mutex::new(())),
             airer_write: Arc::new(Mutex::new(())),
             fridge_write: Arc::new(Mutex::new(())),
             bath_heater_write: Arc::new(Mutex::new(())),
@@ -687,7 +692,7 @@ impl AppState {
         }
         inner.cloud.clone().ok_or_else(AppError::auth)
     }
-    async fn handle<T>(&self, cloud: &Arc<Cloud>, result: Result<T>) -> Result<T> {
+    pub(crate) async fn handle<T>(&self, cloud: &Arc<Cloud>, result: Result<T>) -> Result<T> {
         if result
             .as_ref()
             .err()
@@ -1522,7 +1527,7 @@ impl AppState {
             order_notice,
         })
     }
-    async fn device(
+    pub(crate) async fn device(
         &self,
         home_id: &str,
         generation: u64,

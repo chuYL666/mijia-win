@@ -12,7 +12,7 @@ import type {
 const reads=new ReadScheduler(4);
 const accountReads=new ReadScheduler(2,8);
 const accountReadCommands=new Set(['list_homes','account_profile']);
-const deduplicatedReads=new Set(['list_homes','account_profile','device_panel','device_preview','device_ui_resources','home_cards','home_card_presentations','home_card_large_available','home_scenes','home_preferences','camera_features']);
+const deduplicatedReads=new Set(['list_homes','account_profile','device_panel','device_preview','device_ui_resources','home_cards','home_card_presentations','home_card_large_available','home_scenes','home_preferences','camera_features','scale_history']);
 let lifecycleBound=false;
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) {
@@ -27,6 +27,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     reads.push('dispenser_selfcheck_records','confirm_dispenser_selfcheck','washer_config','washer_records','washer_record_detail','washer_program_preview','confirm_washer_program','purifier_options','dispenser_reminders');
     reads.push('camera_auxiliary','camera_power','fryer','ir_remote','speaker_player','camera_care','camera_care_thumbnail','camera_care_video','vacuum','bath_heater','ceiling_fan','doorbell_cloud');
     reads.push('router_overview','camera_diagnostic_log');
+    reads.push('scale_history');
     const localOnly=['change_home_preferences'];
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
@@ -79,7 +80,10 @@ export const api = {
   closeMonitorWindow:()=>call<void>('close_monitor_window'),
   monitorWindowHome:()=>call<string|null>('monitor_window_home'),
   cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
-  scaleHistory:(days=120)=>call<import('./types').ScaleRecord[]>('scale_history',{days}),
+  scaleHistory:(context:DeviceContext,query:import('./scale-history').ScaleQuery)=>
+    call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),
+  changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>
+    call<void>('change_scale_pending',{...context,change}),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),
   changeMonitorSelection:(scope:string,homeId:string,did:string,excluded:boolean)=>call<import('./monitor-catalog').MonitorCatalog>('change_monitor_selection',{scope,homeId,did,excluded}),
   createMonitor:(c:import('./monitor').MonitorContext,dids:string[])=>c.allHomes?call<string>('create_monitor_all',{generation:c.generation,dids}):call<string>('create_monitor',{homeId:c.homeId,generation:c.generation,dids}),

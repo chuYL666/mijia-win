@@ -25,36 +25,31 @@ export function purifierFilters(panel:DevicePanel|undefined):PurifierFilter[]{
   .map(service=>({service,life:numericProperty(service,'filter-life-level')}))
   .filter((item):item is {service:Service;life:Property}=>item.life!==undefined);
  return candidates.map(({service,life},index)=>({
-  label:filterLabel(service,index,candidates.length),
+  label:filterName(service,index,candidates.length),
   life,
   left:numericProperty(service,'filter-left-time'),
   used:numericProperty(service,'filter-used-time'),
  }));
 }
-function filterLabel(service:Service,index:number,total:number):string{
- const description=service.description??'',name=service.name??'';
- if(/ppc|复合/i.test(description))return '复合滤芯';
- if(/(?:^|\W)ro(?:\W|$)|反渗透|osmosis/i.test(description))return '反渗透滤芯';
- if(/ppc|复合/i.test(name))return '复合滤芯';
- if(/ro|osmosis/i.test(name)&&name!=='filter')return '反渗透滤芯';
+/** 手机端直接显示滤芯本体名（复合滤芯 PPC、RO400G 反渗透滤芯…）。
+ * 这里优先用固件给出的描述，只有描述是通用词时才退回序号。 */
+function filterName(service:Service,index:number,total:number):string{
+ const raw=`${service.description??''} ${service.name??''}`.replace(/\s+/g,' ').trim();
+ const description=(service.description??'').replace(/\s+/g,' ').trim();
+ const generic=/^(?:filter(?: service)?|滤芯|过滤|unknown)$/i;
+ const composite=/ppc|复合|composite/i.test(raw);
+ const osmosis=/反渗透|osmosis|\bro\b|\bro\d/i.test(raw);
+ const capacity=raw.match(/(\d{3,4})\s*g\b/i)?.[1]??raw.match(/\bro\s*(\d{3,4})\b/i)?.[1];
+ if(composite)return '复合滤芯 PPC';
+ if(osmosis)return capacity?`RO${capacity}G 反渗透滤芯`:'反渗透滤芯';
+ const named=description&&!generic.test(description)?description:undefined;
+ if(named)return named;
  return total>1?`滤芯 ${index+1}`:'滤芯';
 }
 function filterValue(property:Property|undefined):number|undefined{
  const value=property?.value;
  return typeof value==='number'&&Number.isFinite(value)?value:undefined;
 }
-function filterCaption(filter:PurifierFilter):string|undefined{
- const left=filterValue(filter.left);
- if(left!==undefined&&left>0)return `剩余约 ${days(filter.left!,left)}`;
- const used=filterValue(filter.used);
- if(used!==undefined&&used>0)return `已使用 ${days(filter.used!,used)}`;
- return undefined;
-}
-function days(property:Property,value:number):string{
- const hours=(property.unit??'days')==='hours'||property.unit==='hour';
- return hours?`${Math.max(1,Math.round(value/24))} 天`:`${Math.round(value)} 天`;
-}
-
 function purifierReadings(panel:DevicePanel|undefined):PurifierReadings{
  const services=detailServices(panel);
  const unique=(name:string)=>{
@@ -123,28 +118,22 @@ function readingText(device:Device,property:Property|undefined):string{
 /** Remaining life is the reading users open this page for, so each cartridge gets
  * its own bar plus the days left when the firmware publishes them. */
 function filterSection(filters:PurifierFilter[],online:boolean):HTMLElement{
- const section=element('section','purifier-filters');
- section.append(element('h3','purifier-filters-title','滤芯剩余'));
- for(const filter of filters){
+ const list=element('ul','purifier-filter-card native-card');
+ list.setAttribute('aria-label','滤芯剩余');
+ filters.forEach((filter,index)=>{
   const raw=online?filterValue(filter.life):undefined;
   const percent=raw===undefined?undefined:Math.max(0,Math.min(100,Math.round(raw)));
-  const row=element('div','purifier-filter');
+  const badge=element('span','purifier-number',String(index+1));
+  badge.setAttribute('aria-hidden','true');
+  const copy=element('div','',
+   element('strong','',filter.label),
+   element('span',percent===undefined?'reading-unavailable':'',percent===undefined?missingReadingText:`剩余 ${percent}%`));
+  const row=element('li','purifier-filter-row',badge,copy);
   row.dataset.siid=String(filter.life.siid);row.dataset.piid=String(filter.life.piid);row.dataset.filterName=filter.label;
-  const value=element('span',percent===undefined?'purifier-filter-value reading-unavailable':'purifier-filter-value',percent===undefined?missingReadingText:`${percent}%`);
-  const caption=online?filterCaption(filter):undefined;
-  const head=element('div','purifier-filter-head',element('span','purifier-filter-name',filter.label));
-  if(caption)head.append(element('span','purifier-filter-caption',caption));
-  head.append(value);
-  const bar=element('div','purifier-filter-bar');
-  bar.setAttribute('role','progressbar');bar.setAttribute('aria-label',`${filter.label}剩余`);bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');
-  if(percent!==undefined)bar.setAttribute('aria-valuenow',String(percent));
-  const fill=element('i','purifier-filter-fill');
-  fill.style.width=`${percent??0}%`;
-  if(percent!==undefined)fill.dataset.level=percent<=10?'low':percent<=30?'warn':'ok';
-  bar.append(fill);row.append(head,bar);
-  section.append(row);
- }
- return section;
+  if(percent!==undefined)row.dataset.filterLevel=percent<=10?'low':percent<=30?'warn':'ok';
+  list.append(row);
+ });
+ return element('div','purifier-filter-footer',list);
 }
 
 /** Water usage card: purified volume and run time of the last production run
@@ -219,8 +208,8 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
    const layer=element('div',`purifier-wave-layer wave-${index}`);layer.style.setProperty('--water-color',`var(--water-layer-${index},${color})`);layer.innerHTML='<svg viewBox="0 0 1500 120" preserveAspectRatio="none"><path d="M0 56Q187.5 26 375 56T750 56Q937.5 26 1125 56T1500 56V120H0Z" fill="var(--water-color)"/></svg>';wave.append(layer);
   }
   hero.append(wave);body.append(hero);
+ if(filters.length)body.append(filterSection(filters,p.device.online));
  const usageCard=usageSection(usage,p.device.online);
  if(usageCard)body.append(usageCard);
- if(filters.length)body.append(filterSection(filters,p.device.online));
  return stage;
 }
