@@ -6,12 +6,16 @@ import {listen} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {api} from './api';
 import {normalizeError} from './logic';
+import {setupDesktopFrame} from './ui/desktop-frame';
 import {nativeFullscreen,setNativeFullscreen} from './desktop-fullscreen';
 import {MonitorWall} from './ui/monitor-wall';
 import {hasOpenDropdown,dropdownMenu} from './ui/dropdown';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import {element} from './ui/dom';
 import type {MonitorCatalog} from './monitor-catalog';
+
+setupDesktopFrame();
+window.addEventListener('monitor-exit',()=>exit());
 
 const REFRESH_MS=60000;
 const host=document.getElementById('app')!;
@@ -27,11 +31,12 @@ host.append(wall.root);
 let flight:Promise<void>|undefined;
 
 /** The wall follows the main window's household; switching here changes both. */
-const homeButton=element('button','monitor-home-button','切换家庭');
+const homeButton=element('button','desktop-monitor-action monitor-home-button','切换家庭');
 homeButton.type='button';
 homeButton.setAttribute('aria-haspopup','menu');
 homeButton.setAttribute('aria-expanded','false');
-wall.root.append(homeButton);
+const titleActions=document.querySelector('.desktop-monitor-actions');
+(titleActions??wall.root).append(homeButton);
 let homeMenu:HTMLElement|undefined;
 let homeDismiss:()=>void=()=>{};
 let homes:MonitorCatalog['homes']=[];

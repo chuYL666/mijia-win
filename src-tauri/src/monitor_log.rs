@@ -19,6 +19,15 @@ fn path() -> Option<PathBuf> {
     )
 }
 
+/// Xiaomi device ids are usually plain digits; model strings are a different
+/// thing. Reject only malformed input so a valid numeric did is not refused.
+pub fn valid_did(did: &str) -> bool {
+    let did = did.trim();
+    !did.is_empty()
+        && did.len() <= 200
+        && !did.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Last lines for one camera, including the rotated file. The wall's "test"
 /// button uses this to explain a black tile after the fact; it never filters on
 /// a prefix of another did (`...18` must not match `...180`).
@@ -66,7 +75,18 @@ pub fn write(scope: &str, message: impl AsRef<str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::recent_from;
+    use super::{recent_from, valid_did};
+
+    #[test]
+    fn numeric_device_ids_are_valid() {
+        assert!(valid_did("1037602871"));
+        assert!(valid_did(" 1037602871 "));
+        assert!(valid_did("chuangmi.camera.81ac1"));
+        assert!(!valid_did(""));
+        assert!(!valid_did("   "));
+        assert!(!valid_did("bad did"));
+        assert!(!valid_did("x".repeat(201).as_str()));
+    }
 
     #[test]
     fn recent_lines_are_scoped_to_one_did_and_include_the_rotated_file() {

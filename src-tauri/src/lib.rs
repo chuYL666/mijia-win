@@ -481,7 +481,8 @@ mod desktop {
     #[tauri::command]
     async fn camera_diagnostic_log(did: String, limit: Option<usize>) -> Result<Vec<String>> {
         let did = did.trim().to_owned();
-        if did.is_empty() || !did.contains('.') || did.len() > 200 {
+        // Xiaomi dids are often plain digits (e.g. 1037602871), not model strings.
+        if !crate::monitor_log::valid_did(&did) {
             return Err(crate::error::AppError::invalid("摄像头标识无效。"));
         }
         let limit = limit.unwrap_or(200).clamp(1, 500);

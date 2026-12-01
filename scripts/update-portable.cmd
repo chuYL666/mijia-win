@@ -4,7 +4,7 @@ chcp 936 >nul 2>&1
 title 米家Desktop 一键更新
 
 set "SELF_DIR=%~dp0"
-set "RELEASE_URL=https://github.com/chuYL666/mijia-win/releases/download/v0.2.6/mijia-desktop-0.2.6-portable.zip"
+set "RELEASE_URL=https://github.com/chuYL666/mijia-win/releases/download/v0.2.7/mijia-desktop-0.2.7-portable.zip"
 set "ZIP=%~1"
 set "TARGET=%~2"
 
@@ -46,12 +46,12 @@ if not "%ZIP%"=="" (
 )
 if "%ZIP%"=="" (
   for %%F in (
-    "%TARGET%米家Desktop-0.2.6-便携版.zip"
-    "%TARGET%mijia-desktop-0.2.6-portable.zip"
-    "%TARGET%..\米家Desktop-0.2.6-便携版.zip"
-    "%TARGET%..\mijia-desktop-0.2.6-portable.zip"
-    "%USERPROFILE%\Downloads\米家Desktop-0.2.6-便携版.zip"
-    "%USERPROFILE%\Downloads\mijia-desktop-0.2.6-portable.zip"
+    "%TARGET%米家Desktop-0.2.7-便携版.zip"
+    "%TARGET%mijia-desktop-0.2.7-portable.zip"
+    "%TARGET%..\米家Desktop-0.2.7-便携版.zip"
+    "%TARGET%..\mijia-desktop-0.2.7-portable.zip"
+    "%USERPROFILE%\Downloads\米家Desktop-0.2.7-便携版.zip"
+    "%USERPROFILE%\Downloads\mijia-desktop-0.2.7-portable.zip"
   ) do (
     if exist "%%~fF" if "!ZIP!"=="" set "ZIP=%%~fF"
   )
@@ -65,7 +65,7 @@ if "%ZIP%"=="" (
     echo        %RELEASE_URL%
     goto :fail
   )
-  set "ZIP=%TEMP%\mijia-desktop-0.2.6-portable.zip"
+  set "ZIP=%TEMP%\mijia-desktop-0.2.7-portable.zip"
   if exist "!ZIP!" del /f /q "!ZIP!" >nul 2>&1
   curl -L --fail --connect-timeout 20 --retry 3 -o "!ZIP!" "%RELEASE_URL%"
   if errorlevel 1 (
