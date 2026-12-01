@@ -477,6 +477,20 @@ mod desktop {
     async fn monitor_window_home(state: tauri::State<'_, AppState>) -> Result<Option<String>> {
         state.monitor_window_home().await
     }
+    /// Read-only camera diagnostics for the per-tile "test" button.
+    #[tauri::command]
+    async fn camera_diagnostic_log(did: String, limit: Option<usize>) -> Result<Vec<String>> {
+        let did = did.trim().to_owned();
+        if did.is_empty() || !did.contains('.') || did.len() > 200 {
+            return Err(crate::error::AppError::invalid("摄像头标识无效。"));
+        }
+        let limit = limit.unwrap_or(200).clamp(1, 500);
+        Ok(tauri::async_runtime::spawn_blocking(move || {
+            crate::monitor_log::recent(&did, limit)
+        })
+        .await
+        .unwrap_or_default())
+    }
     #[tauri::command]
     async fn scale_history(
         state: tauri::State<'_, AppState>,
@@ -1444,6 +1458,7 @@ mod desktop {
                 open_monitor_window,
                 close_monitor_window,
                 monitor_window_home,
+                camera_diagnostic_log,
                 scale_history,
                 monitor_detail_open,
                 monitor_detail_command,

@@ -26,7 +26,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     const reads=['camera_features','session','account_profile','list_homes','select_home','refresh_devices','home_cards','confirm_home_card','device_panel','device_preview','device_ui_resources','read_properties','confirm_property','sensor_history','light_modes','light_settings','confirm_light_settings','light_favorites','confirm_light_favorite','outlet_energy','home_preferences'];
     reads.push('dispenser_selfcheck_records','confirm_dispenser_selfcheck','washer_config','washer_records','washer_record_detail','washer_program_preview','confirm_washer_program','purifier_options','dispenser_reminders');
     reads.push('camera_auxiliary','camera_power','fryer','ir_remote','speaker_player','camera_care','camera_care_thumbnail','camera_care_video','vacuum','bath_heater','ceiling_fan','doorbell_cloud');
-    reads.push('router_overview');
+    reads.push('router_overview','camera_diagnostic_log');
     const localOnly=['change_home_preferences'];
 
     reads.push('home_scenes','application_settings','application_devices','application_mcp_channels');
@@ -78,6 +78,7 @@ export const api = {
   openMonitorWindow:()=>call<void>('open_monitor_window'),
   closeMonitorWindow:()=>call<void>('close_monitor_window'),
   monitorWindowHome:()=>call<string|null>('monitor_window_home'),
+  cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
   scaleHistory:(days=120)=>call<import('./types').ScaleRecord[]>('scale_history',{days}),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),
   changeMonitorSelection:(scope:string,homeId:string,did:string,excluded:boolean)=>call<import('./monitor-catalog').MonitorCatalog>('change_monitor_selection',{scope,homeId,did,excluded}),

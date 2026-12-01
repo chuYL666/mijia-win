@@ -15,6 +15,7 @@ import {cameraOutlineIcon,type CameraOutlineIcon} from './camera-outline-icons';
 import {cameraSoundIcon} from './camera-sound-icons';
 import {showCameraMediaSaved,clearCameraMediaToast} from './camera-media-toast';
 import {cameraTalkingStatus} from './camera-talking-status';
+import {showCameraDiagnostics} from './camera-diagnostics';
 import type {AppError,Device} from '../types';
 import {button,element} from './dom';
 export interface MonitorTileActions {
@@ -67,6 +68,7 @@ export class Tile {
  private talkButton=this.tool('开始通话','microphone',()=>{void this.page.toggleTalk();});
  private talkGlyph=element('span','camera-talk-glyph');
  private qualityButton=button('流畅','monitor-tile-button monitor-quality-button',()=>{if(!this.qualityMenu.hidden){this.hideQuality();return;}this.qualityMenu.hidden=false;this.renderQuality();this.closeQualityListeners=dismissOutsideMenu(this.tools,this.qualityMenu,()=>this.hideQuality());this.qualityMenu.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();});
+ private testButton=button('测试','monitor-tile-button monitor-test-button',()=>showCameraDiagnostics(this.root,this.device.did,this.actions.label??this.device.name));
  constructor(public device:Device,private reconnect:()=>void,private decoderFailed:()=>void,private actions:MonitorTileActions){
   this.recoveryQuality=actions.initialQuality;
   this.page=new CameraPlayer(()=>this.actions.open(),{
@@ -105,7 +107,8 @@ export class Tile {
   this.tools.setAttribute('role','toolbar');this.tools.setAttribute('aria-label','摄像头工具');this.tools.append(this.fullscreenButton,this.shotButton,this.recordButton,this.soundButton,this.talkButton,this.qualityButton);
   this.qualityMenu.hidden=true;this.qualityMenu.setAttribute('role','menu');this.qualityMenu.setAttribute('aria-label','视频画质');this.recordingMark.hidden=true;
   this.root.tabIndex=0;this.root.setAttribute('aria-label',device.name+'，双击打开设备详情');
-  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.recordingMark,this.talkingMark,this.qualityMenu);
+  this.testButton.setAttribute('aria-description','查看此摄像头的连接日志');
+  this.footer.append(this.label,this.tools);this.root.append(deviceSurfaces(this.page.stage),this.footer,this.state,this.testButton,this.recordingMark,this.talkingMark,this.qualityMenu);
   this.root.addEventListener('dblclick',event=>{if(this.isFullscreen||(event.target as Element).closest('button,.monitor-quality-menu'))return;event.preventDefault();this.actions.open();});
   this.root.addEventListener('keydown',event=>{if(event.key==='Enter'&&event.target===this.root&&!this.isFullscreen){event.preventDefault();this.actions.open();}else if(event.key==='Escape'&&!this.qualityMenu.hidden){event.preventDefault();event.stopPropagation();this.hideQuality();this.qualityButton.focus();}});
   this.root.addEventListener('pointerleave',()=>{if(!this.qualityMenu.contains(document.activeElement))this.hideQuality();});

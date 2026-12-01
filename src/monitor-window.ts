@@ -8,6 +8,9 @@ import {api} from './api';
 import {normalizeError} from './logic';
 import {nativeFullscreen,setNativeFullscreen} from './desktop-fullscreen';
 import {MonitorWall} from './ui/monitor-wall';
+import {hasOpenDropdown,dropdownMenu} from './ui/dropdown';
+import {dismissOutsideMenu} from './ui/dialog-dismiss';
+import {element} from './ui/dom';
 import type {MonitorCatalog} from './monitor-catalog';
 
 const REFRESH_MS=60000;
@@ -22,6 +25,41 @@ host.append(notice);
 const wall=new MonitorWall(exit,error=>report(normalizeError(error).message));
 host.append(wall.root);
 let flight:Promise<void>|undefined;
+
+/** The wall follows the main window's household; switching here changes both. */
+const homeButton=element('button','monitor-home-button','切换家庭');
+homeButton.type='button';
+homeButton.setAttribute('aria-haspopup','menu');
+homeButton.setAttribute('aria-expanded','false');
+wall.root.append(homeButton);
+let homeMenu:HTMLElement|undefined;
+let homeDismiss:()=>void=()=>{};
+let homes:MonitorCatalog['homes']=[];
+let currentHome='';
+function closeHomeMenu():void{
+ homeDismiss();homeDismiss=()=>{};homeMenu?.remove();homeMenu=undefined;
+ homeButton.setAttribute('aria-expanded','false');homeButton.textContent=currentHome?`家庭 · ${homeName(currentHome)}`:'切换家庭';
+}
+function homeName(id:string):string{return homes.find(h=>h.home.id===id)?.home.name??'默认家庭';}
+function openHomeMenu():void{
+ if(homeMenu){closeHomeMenu();return;}
+ if(hasOpenDropdown())return;
+ const items=homes.filter(h=>!h.error).map(h=>({value:h.home.id,label:`${h.home.name}${h.home.shared?' · 共享':''}${h.home.id===currentHome?'（当前）':''}`,selected:h.home.id===currentHome}));
+ if(!items.length){report('当前账号没有可切换的家庭。');return;}
+ homeMenu=dropdownMenu({label:'切换监控家庭',id:'monitor-home-menu',className:'monitor-home-menu',selection:true,items,
+  choose:value=>{const id=value;closeHomeMenu();if(id===currentHome)return;void switchHome(id);}});
+ document.body.append(homeMenu);
+ homeButton.setAttribute('aria-expanded','true');
+ homeDismiss=dismissOutsideMenu(homeButton,homeMenu,closeHomeMenu);
+}
+homeButton.addEventListener('click',event=>{event.stopPropagation();openHomeMenu();});
+async function switchHome(homeId:string):Promise<void>{
+ try{
+  const catalog=await api.selectHome(homeId);
+  if(!catalog||!catalog.devices)throw Error('家庭切换未完成。');
+  await load();
+ }catch(error){report(normalizeError(error).message);}
+}
 
 function exit():void{if(isTauri())void getCurrentWindow().close();}
 function report(message:string):void{notice.textContent=message;notice.hidden=false;notice.style.background='#3d2627';}
@@ -41,8 +79,11 @@ function load():Promise<void>{
    const session=await api.session();
    if(!session.loggedIn){wall.close();report('请先在米家窗口登录小米账号。');return;}
    const catalog=await api.monitorCatalog();
+   const homeId=await api.monitorWindowHome();
+   homes=catalog.homes;currentHome=homeId??'';
+   homeButton.textContent=currentHome?`家庭 · ${homeName(currentHome)}`:'切换家庭';
    notice.hidden=true;
-   wall.updateAll(scoped(catalog,await api.monitorWindowHome()));
+   wall.updateAll(scoped(catalog,homeId));
   }catch(error){report(normalizeError(error).message);}
  })().finally(()=>{flight=undefined;});
  return flight;

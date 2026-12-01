@@ -5,7 +5,7 @@
 //! is a small log next to the app's other local state.
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MAX_BYTES: u64 = 1_048_576;
 
@@ -17,6 +17,31 @@ fn path() -> Option<PathBuf> {
             .join("logs")
             .join("monitor.log"),
     )
+}
+
+/// Last lines for one camera, including the rotated file. The wall's "test"
+/// button uses this to explain a black tile after the fact; it never filters on
+/// a prefix of another did (`...18` must not match `...180`).
+pub fn recent(did: &str, limit: usize) -> Vec<String> {
+    let Some(path) = path() else { return Vec::new() };
+    recent_from(&path, &path.with_extension("log.1"), did, limit)
+}
+
+fn recent_from(file: &Path, rotated: &Path, did: &str, limit: usize) -> Vec<String> {
+    let needle = format!("did={did} ");
+    let mut lines = Vec::new();
+    // Current file first: within each file we walk backwards, so the first
+    // match is the newest line overall; the rotated file supplies older ones.
+    for path in [file, rotated] {
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        for line in text.lines().rev() {
+            if line.contains(&needle) {
+                lines.push(line.to_owned());
+                if lines.len() >= limit { return lines; }
+            }
+        }
+    }
+    lines
 }
 
 /// Appends one line. Every failure is swallowed: diagnostics must never be able
@@ -36,5 +61,26 @@ pub fn write(scope: &str, message: impl AsRef<str>) {
         .open(&path)
     {
         let _ = writeln!(file, "{} {} {}", stamp, scope, message.as_ref());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recent_from;
+
+    #[test]
+    fn recent_lines_are_scoped_to_one_did_and_include_the_rotated_file() {
+        let dir = std::env::temp_dir().join(format!("mijia-log-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let current = dir.join("monitor.log");
+        let rotated = dir.join("monitor.log.1");
+        std::fs::write(&rotated, "11-30 10:00:00.000 cloud did=325009598 stage=key ok\n11-30 10:00:01.000 cloud did=325009599 stage=part ok\n").unwrap();
+        std::fs::write(&current, "11-30 11:00:00.000 worker did=325009598 authenticated route=local\n11-30 11:00:01.000 worker did=3250095980 stalled\n").unwrap();
+        let lines = recent_from(&current, &rotated, "325009598", 10);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("authenticated"));
+        assert!(lines[1].contains("stage=key"));
+        assert!(recent_from(&current, &rotated, "325009598", 1).len() == 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

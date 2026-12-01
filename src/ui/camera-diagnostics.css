@@ -1,0 +1,10 @@
+.camera-diagnostics{position:fixed;inset:0;margin:auto;width:min(680px,calc(100vw - 32px));max-height:min(620px,calc(100vh - 32px));padding:0 0 16px;border:1px solid #3a3a3a;border-radius:14px;background:#1b1d1f;color:#e7e9ec;overflow:hidden;box-shadow:0 12px 48px #000a}
+.camera-diagnostics::backdrop{background:#0009}
+.camera-diagnostics-title{margin:0;padding:16px 18px 4px;font-size:16px;font-weight:600}
+.camera-diagnostics-meta{margin:0;padding:0 18px 12px;color:#9aa0a8;font-size:12px}
+.camera-diagnostics-body{margin:0 18px;padding:12px;max-height:calc(100vh - 260px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:#111;border:1px solid #333;border-radius:8px;color:#cdd2d8;font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace}
+.camera-diagnostics-hint{margin:12px 18px 0;color:#8d939b;font-size:12px}
+.camera-diagnostics-actions{display:flex;justify-content:flex-end;gap:10px;margin:12px 18px 0}
+.camera-diagnostics-action{padding:7px 14px;border:1px solid #50565e;border-radius:6px;background:#292d31;color:#e7e9ec;font-size:13px;cursor:pointer}
+.camera-diagnostics-action:hover{background:#343a40}
+.camera-diagnostics-action:disabled{opacity:.5;cursor:default}
