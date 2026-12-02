@@ -372,6 +372,13 @@ button.washer-home-status:hover { background:#0085df; }
 .schema-panel .daily-action-button:hover:not(:disabled) { background:var(--surface-hover,#e5f7f7); color:#159d9d; }
 .schema-control-icon { display: block; width: 40px; height: 40px; object-fit: contain; flex-shrink: 0; }
 .native-card-heading { height: 45px; display: flex; align-items: flex-end; padding: 0 23px 2px; font-size: var(--device-label-size); }
+/* Shared reading summary surface. The column count comes from --reading-columns,
+   which each page sets from the number of values it actually has. */
+.reading-summary-card { display:block; width:100%; padding:18px var(--device-control-inset,23px) 13px; text-align:start; }
+.reading-summary-title { margin:0 0 20px; font-size:var(--device-label-size); font-weight:400; line-height:22px; }
+.reading-summary-grid { display:grid; grid-template-columns:repeat(var(--reading-columns,1),minmax(0,1fr)); gap:6px; margin:0; }
+.reading-summary-grid .reading-summary-value { display:block; font-size:28px; font-weight:400; line-height:38px; font-variant-numeric:tabular-nums; }
+.reading-summary-grid .reading-summary-label { display:block; color:var(--text-muted,#aaa); font-size:var(--device-aux-size); line-height:17px; overflow-wrap:anywhere; }
 .native-unavailable { margin: 12px 0 0; color:var(--text-secondary,#989898); font-size: var(--device-aux-size); line-height: 1.7; }
 .template-reference-note { padding: 14px; color:inherit; font-size: 12px; line-height: 1.7; opacity: .6; }
 .reported-value { margin: 8px 0 0; color:#9a7937; font-size: var(--device-aux-size); line-height: 1.7; }

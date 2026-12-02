@@ -2038,9 +2038,13 @@ export class App {
       if(simpleLivingDetail(appliance)&&panel)
         return this.withUiResourceMetadata(livingDetailPage({device:washer,panel,category:appliance,back,
           artwork:()=>this.deviceArtwork(washer,'',3,true),control:node=>this.control(node,washer)}));
+      // Every device page lives in an absolutely positioned stage overlay.
+      // Returning the bare .device-page drops it into the home grid instead,
+      // off-screen and behind the shell, which looks like "nothing opened".
       if(appliance==='scale')
-        return this.withUiResourceMetadata(scalePage(washer,this.scaleHistory,()=>this.deviceArtwork(washer,'',3,true),back,
-          this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined));
+        return this.withUiResourceMetadata(element('div','device-stage',
+          scalePage(washer,this.scaleHistory,()=>this.deviceArtwork(washer,'',3,true),back,
+            this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined)));
       if(appliance==='curtain'&&panel){
         const content=this.renderCurtainPage(washer);
         if(!content.querySelector('.native-card'))return this.withUiResourceMetadata(deviceUnavailablePage(washer,back));
