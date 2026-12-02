@@ -1020,10 +1020,10 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .purifier-filter-card .purifier-filter-row + .purifier-filter-row { border-top:1px solid var(--border-subtle,#ececec); }
 .purifier-filter-card .purifier-filter-row > div { min-width:0; }
 .purifier-filter-card .purifier-filter-row strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.purifier-filter-card .purifier-filter-row span { display:block; margin-top:4px; font-size:13px; line-height:17px; color:var(--text-secondary,#899aa8); font-variant-numeric:tabular-nums; }
-.purifier-filter-card .purifier-filter-row span.reading-unavailable { color:var(--text-muted,#9aa7b2); }
-.purifier-filter-card .purifier-filter-row[data-filter-level=warn] span { color:#e08b12; }
-.purifier-filter-card .purifier-filter-row[data-filter-level=low] span { color:#e5484d; }
+.purifier-filter-card .purifier-filter-row > div span { display:block; margin-top:4px; font-size:13px; line-height:17px; color:var(--text-secondary,#899aa8); font-variant-numeric:tabular-nums; }
+.purifier-filter-card .purifier-filter-row > div span.reading-unavailable { color:var(--text-muted,#9aa7b2); }
+.purifier-filter-card .purifier-filter-row[data-filter-level=warn] > div span { color:#e08b12; }
+.purifier-filter-card .purifier-filter-row[data-filter-level=low] > div span { color:#e5484d; }
 @media(max-height:540px){.purifier-filter-footer{margin:10px 14px 14px}.purifier-filter-card{padding:0 14px}.purifier-filter-card .purifier-filter-row{height:62px}}
 .purifier-filter-icon .icon { width:24px; height:24px; }
 .purifier-pending { display:block; padding:20px 22px; width:100%; text-align:left; font-size:var(--device-label-size); }

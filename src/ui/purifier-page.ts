@@ -115,20 +115,19 @@ function readingText(device:Device,property:Property|undefined):string{
  return value!=null&&Number.isFinite(value)?String(value):missingReadingText;
 }
 
-/** Remaining life is the reading users open this page for, so each cartridge gets
- * its own bar plus the days left when the firmware publishes them. */
+/** Remaining life is the reading users open this page for: the cartridge name
+ * leads the row and the percentage sits under it, exactly like the phone app.
+ * The old numbered badge is gone, so nothing duplicates the name. */
 function filterSection(filters:PurifierFilter[],online:boolean):HTMLElement{
  const list=element('ul','purifier-filter-card native-card');
  list.setAttribute('aria-label','滤芯剩余');
- filters.forEach((filter,index)=>{
+ filters.forEach(filter=>{
   const raw=online?filterValue(filter.life):undefined;
   const percent=raw===undefined?undefined:Math.max(0,Math.min(100,Math.round(raw)));
-  const badge=element('span','purifier-number',String(index+1));
-  badge.setAttribute('aria-hidden','true');
   const copy=element('div','',
    element('strong','',filter.label),
    element('span',percent===undefined?'reading-unavailable':'',percent===undefined?missingReadingText:`剩余 ${percent}%`));
-  const row=element('li','purifier-filter-row',badge,copy);
+  const row=element('li','purifier-filter-row',copy);
   row.dataset.siid=String(filter.life.siid);row.dataset.piid=String(filter.life.piid);row.dataset.filterName=filter.label;
   if(percent!==undefined)row.dataset.filterLevel=percent<=10?'low':percent<=30?'warn':'ok';
   list.append(row);

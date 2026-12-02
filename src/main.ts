@@ -788,7 +788,18 @@ export class App {
     this.renderedContext = this.context ? { ...this.context } : undefined;
     disposeHistoryCharts();
     const previousStage=this.root.querySelector('.app-shell > .device-stage');
-    const createDeviceStage=()=>{const next=this.renderDrawer(keepFocus&&deviceOnly?previousStage as HTMLElement|null:undefined);if(keepFocus&&previousStage&&next!==previousStage)preserveDeviceArtwork(previousStage,next);return next;};
+    // A page that throws must never leave the shell half rebuilt: that looks
+    // like a frozen window with no reaction to clicks.
+    const createDeviceStage=()=>{
+      try{
+        const next=this.renderDrawer(keepFocus&&deviceOnly?previousStage as HTMLElement|null:undefined);
+        if(keepFocus&&previousStage&&next!==previousStage)preserveDeviceArtwork(previousStage,next);
+        return next;
+      }catch(error){
+        console.error('Device page render failed',error);
+        return this.deviceFailureStage(error);
+      }
+    };
     if((deviceOnly||!!this.currentDevice()&&cameraPageEligible(this.currentDevice()!))&&previousStage&&this.context&&this.session?.loggedIn&&!this.accountOpen){
       const nextStage=createDeviceStage();if(nextStage!==previousStage)previousStage.replaceWith(nextStage);
     }else{
@@ -1686,6 +1697,31 @@ export class App {
     if(this.panelError||this.panel&&(presentationReady(this.currentDevice(),this.panel)||!this.panelLoading))this.deviceOpening.ready();
   }
 
+  /** The scale page owns its own loading surface, so a failed or slow read must
+   * never abort the shared panel request that follows it. */
+  private openScale(context:DeviceContext,model:string):void{
+    queueMicrotask(()=>{
+      if(!sameContext(context,this.context))return;
+      void this.scaleHistory.open(context,model).catch(error=>{
+        if(sameContext(context,this.context))this.handleSessionError(normalizeError(error));
+      }).finally(()=>{
+        if(sameContext(context,this.context))this.deviceOpening.ready();
+      });
+    });
+  }
+
+  private deviceFailureStage(error:unknown):HTMLElement{
+    const device=this.currentDevice();
+    const back=button('','page-icon-button',()=>this.closePanel(),'back');
+    back.setAttribute('aria-label','返回家庭');
+    const page=element('section','device-page page-device-failure',
+      element('header','device-page-header',back,element('div','device-page-title',element('h2','',device?.name??'设备'))),
+      element('div','device-page-scroll',element('p','device-page-error',
+        `这个设备的页面没有加载成功：${normalizeError(error).message}`)));
+    page.dataset.presentationTemplate='failure';
+    return element('div','device-stage',page);
+  }
+
   private async openPanel(device: Device): Promise<void> {
     if (!this.snapshot) return;
     this.clearPanel();
@@ -1696,7 +1732,7 @@ export class App {
     this.propertyOps.setActive(true);
     const detail=applianceDetailCategory(device);
     if(unavailableApplianceDetail(detail,device.model)){this.panelLoading=false;this.render();return;}
-    if(detail==='scale'){void this.scaleHistory.open(context,device.model);}
+    if(detail==='scale')this.openScale(context,device.model);
     if(isIrRemote(device.model)){this.panelLoading=false;this.deviceOpening.begin();this.irRemote.bind(context,device.model,JSON.stringify([this.session?.region,this.session?.userId]));void this.irRemote.read();this.render();return;}
     if(device.model===vacuumModel){this.panelLoading=false;this.deviceOpening.begin();this.vacuum.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));void this.vacuum.read();this.render();return;}
     const cached=this.devicePreviewCache.get(this.deviceCacheKey(device,context));

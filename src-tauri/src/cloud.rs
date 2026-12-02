@@ -499,6 +499,14 @@ impl Cloud {
                         | "/appliance/washer/log/statistics"
                         | "/appliance/washer/log/list"
                         | "/appliance/washer/log/id"
+                        // Body scales live on the appliance gateway, not core.
+                        | crate::scale::INDEX
+                        | crate::scale::RECORDS
+                        | crate::scale::REGIONAL_RECORDS
+                        | crate::scale::PENDING
+                        | crate::scale::pending::SAVE
+                        | crate::scale::pending::REMOVE
+                        | crate::scale::pending::CALCULATE
                 )
             {
                 "api.mijia.tech".to_owned()

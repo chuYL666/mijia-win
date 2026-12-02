@@ -12,7 +12,7 @@ import type {
 const reads=new ReadScheduler(4);
 const accountReads=new ReadScheduler(2,8);
 const accountReadCommands=new Set(['list_homes','account_profile']);
-const deduplicatedReads=new Set(['list_homes','account_profile','device_panel','device_preview','device_ui_resources','home_cards','home_card_presentations','home_card_large_available','home_scenes','home_preferences','camera_features','scale_history']);
+const deduplicatedReads=new Set(['list_homes','account_profile','device_panel','device_preview','device_ui_resources','home_cards','home_card_presentations','home_card_large_available','home_scenes','home_preferences','camera_features']);
 let lifecycleBound=false;
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri()) {
@@ -43,6 +43,15 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return deduplicatedReads.has(command)
     ? (accountReadCommands.has(command)?accountReads:reads).read(JSON.stringify([command,args??null]),()=>invoke<T>(command,args))
     : invoke<T>(command, args);
+}
+
+/** Cloud scale reads fan out to several upstream calls. A stuck one must never
+ * hold a shared read slot, so it gets its own deadline and its own path. */
+function withDeadline<T>(promise:Promise<T>,ms:number,message:string):Promise<T> {
+  return new Promise<T>((resolve,reject)=>{
+    const timer=setTimeout(()=>reject({kind:'timeout',message,retryable:true} satisfies AppError),ms);
+    promise.then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});
+  });
 }
 
 export const api = {
@@ -81,9 +90,9 @@ export const api = {
   monitorWindowHome:()=>call<string|null>('monitor_window_home'),
   cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
   scaleHistory:(context:DeviceContext,query:import('./scale-history').ScaleQuery)=>
-    call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),
+    withDeadline(call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),25000,'称重数据读取超时，请重试。'),
   changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>
-    call<void>('change_scale_pending',{...context,change}),
+    withDeadline(call<void>('change_scale_pending',{...context,change}),25000,'操作超时，请稍后重试。'),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),
   changeMonitorSelection:(scope:string,homeId:string,did:string,excluded:boolean)=>call<import('./monitor-catalog').MonitorCatalog>('change_monitor_selection',{scope,homeId,did,excluded}),
   createMonitor:(c:import('./monitor').MonitorContext,dids:string[])=>c.allHomes?call<string>('create_monitor_all',{generation:c.generation,dids}):call<string>('create_monitor',{homeId:c.homeId,generation:c.generation,dids}),
