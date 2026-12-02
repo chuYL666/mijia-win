@@ -25,9 +25,9 @@ export class CameraCareStrip {
   clear():void{++this.epoch;this.context=undefined;this.events=[];this.thumbnails.clear();this.requested.clear();this.active='';this.playing=false;this.list.replaceChildren();this.root.hidden=true;}
   setVisible(visible:boolean):void{this.root.hidden=!visible||!this.events.length;}
   /** Newest `limit` events; the strip is a preview, never the full day. */
-  update(context:DeviceContext,date:string,events:CareEvent[],limit=3):void{
+  update(context:DeviceContext,date:string,events:CareEvent[],limit=3,visible=true):void{
     ++this.epoch;this.context={...context};this.date=date;this.events=events.slice(0,limit);
-    this.list.replaceChildren();this.root.hidden=!this.events.length;
+    this.list.replaceChildren();this.root.hidden=!visible||!this.events.length;
     for(const event of this.events)this.list.append(this.card(event));
     for(const event of this.events)this.loadThumbnail(event);
   }

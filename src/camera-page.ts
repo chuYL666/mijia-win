@@ -173,7 +173,11 @@ export class CameraPlayer{
  private toggleLensFullscreen(viewport:HTMLElement):void{void(document.fullscreenElement===viewport?document.exitFullscreen():viewport.requestFullscreen()).catch(e=>this.showError(e));}
  private leaveLensFullscreen():void{const current=document.fullscreenElement;if(current&&(current===this.viewport||current===this.secondary?.viewport))void document.exitFullscreen().catch(()=>{});}
  screenshotPixels():string{return captureCameraLayout(this.lensDeck,this.secondary?[this.video,this.secondary.video]:[this.video]);}
- setMonitorPresentation(enabled:boolean):void{this.monitorPresentation=enabled;this.renderLenses();if(enabled){this.careStrip.clear();this.careStripKey='';}else this.refreshCareStrip();}
+ /** Entering the wall presentation must not leave anything behind that the detail
+  * view loaded: a care-strip request that is still in flight would otherwise land
+  * after the close and repopulate the strip inside a small wall tile, where its
+  * thumbnails look like frozen extra windows. */
+ setMonitorPresentation(enabled:boolean):void{this.monitorPresentation=enabled;this.renderLenses();if(enabled){++this.careStripEpoch;this.careStrip.clear();this.careStripKey='';if(this.browserView==='care')this.showView('live');}else this.refreshCareStrip();}
  /** Wall tiles may give each lens its own grid cell; then both lenses are shown side by side at equal size. */
  setSplitLenses(enabled:boolean):void{if(this.monitorSplit===enabled)return;this.monitorSplit=enabled;this.renderLenses();}
  get splitLenses():boolean{return this.monitorSplit;}
@@ -807,7 +811,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
   if(view==='live'){
    if(this.nameBlock.parentElement!==this.headerTitle)this.headerTitle.replaceChildren(this.nameBlock);
   }else this.headerTitle.replaceChildren(element('span','',view==='playback'?'microSD卡':'看家助手'));
-  if(view==='live'){this.careStrip.setVisible(true);this.refreshCareStrip();}else this.careStrip.setVisible(false);
+  if(view==='live'){this.careStrip.setVisible(!this.monitorPresentation);this.refreshCareStrip();}else this.careStrip.setVisible(false);
   this.renderLenses();
  }
  private async openPlayback():Promise<void>{
@@ -842,8 +846,9 @@ private ensureSecondary(lensId?:number,label?:string):void{
   this.careStripKey=key;
   const attempt=++this.careStripEpoch;
   void this.source.cameraCare(context,date).then(report=>{
-   if(attempt!==this.careStripEpoch||!sameContext(context,this.context))return;
-   this.careStrip.update(context,date,report.events);this.careStrip.setVisible(this.browserView==='live');
+   if(attempt!==this.careStripEpoch||!sameContext(context,this.context)||this.monitorPresentation)return;
+   const visible=this.browserView==='live'&&!this.monitorPresentation;
+   this.careStrip.update(context,date,report.events,3,visible);this.careStrip.setVisible(visible);
   }).catch(()=>{if(attempt===this.careStripEpoch)this.careStrip.clear();});
  }
  /** A card in the strip opens the event browser on today's list and starts that
