@@ -87,6 +87,7 @@ import { bindScrollStrip } from './ui/scroll-strip';
 import {PurifierCommands,newPurifierView,type PurifierView} from './purifier';
 import {purifierPage} from './ui/purifier-page';
 import {scalePage} from './ui/scale-page';
+import {toothbrushPage} from './ui/toothbrush-page';
 import {ScaleHistoryState} from './scale-history';
 import {purifierSettingsPage} from './ui/purifier-settings-page';
 import {PurifierOptions} from './purifier-options';
@@ -2045,6 +2046,9 @@ export class App {
         return this.withUiResourceMetadata(element('div','device-stage',
           scalePage(washer,this.scaleHistory,()=>this.deviceArtwork(washer,'',3,true),back,
             this.accountProfile&&this.session?.userId?{id:this.session.userId,profile:this.accountProfile}:undefined)));
+      if(appliance==='toothbrush')
+        return this.withUiResourceMetadata(toothbrushPage({device:washer,panel,
+          back,artwork:()=>this.deviceArtwork(washer,'',3,true)}));
       if(appliance==='curtain'&&panel){
         const content=this.renderCurtainPage(washer);
         if(!content.querySelector('.native-card'))return this.withUiResourceMetadata(deviceUnavailablePage(washer,back));
@@ -2056,7 +2060,7 @@ export class App {
         return this.withUiResourceMetadata(element('div','device-stage',page));
       }
       const kitchenProps={device:washer,panel,back,artwork:()=>this.deviceArtwork(washer,'',3,true),control:(node:ControlNode)=>this.control(node,washer)};
-      if(appliance==='kettle'||appliance==='teabar'||appliance==='water-dispenser'&&washer.model!==dispenserModel)
+      if(appliance==='kettle'||appliance==='health-pot'||appliance==='teabar'||appliance==='water-dispenser'&&washer.model!==dispenserModel)
         return this.withUiResourceMetadata(waterHeatingPage({...kitchenProps,category:appliance}));
       if(appliance==='hood'||appliance==='integrated-stove')return this.withUiResourceMetadata(hoodPage(kitchenProps,appliance));
       if(appliance==='dishwasher'||appliance==='sterilizer'){
@@ -2355,6 +2359,7 @@ export class App {
     if (initialLoading) body.append(deviceLoading(device?this.deviceArtwork(device):element('span','device-artwork',icon('device')),device?.name??'设备'));
     else if (this.panel && device) {
       if (this.panel.unsupportedReason) body.append(notice({ tone: 'warning', title: '此设备功能受限', message: this.panel.unsupportedReason }));
+      const deviceContentStart=body.childElementCount;
       const adapter = simpleClimateCategory(layout)?
         (target:Device)=>sharedDeviceViews.renderSimpleClimatePage.call(this.presenterHost(),target,layout):this.deviceVisualAdapters[layout];
       if (adapter && document) {
@@ -2388,6 +2393,8 @@ export class App {
         page.dataset.visualAdapter='standard-capability';
         page.dataset.capabilityCategory=resolveDeviceCapabilities(this.panel).category??'unknown';
       } else if (document) body.append(this.renderGenericFunctions(device, true, document));
+      // 家电类即使描述里一条可读属性都没有，也要给出页面与原因，不能留白。
+      if(body.childElementCount===deviceContentStart) body.append(deviceUnavailableContent(device));
       page.dataset.layoutCompared=String(hasObservedDeviceLayout(device.model));
     }
     page.append(body);

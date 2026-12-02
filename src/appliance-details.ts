@@ -40,11 +40,10 @@ export function applianceDetailCategory(device:Device,panel?:DevicePanel):string
 }
 
 const personalOtherModels=new Set(['doco.fcb.docov001','guoshi.other.sem01','kola.milk.v1']);
+/** 家电类一律打开标准能力页：只要设备描述里带可读属性，就把真实读数摆出来，
+ * 不再整类拦成「打开无反应」。真正撑不起页面的只有网络设备与网关类。 */
 const unavailableApplianceCategories=new Set([
-  'gateway','nas','intercom','microwave-oven','coffee-machine','induction-cooker','juicer',
-  'oven','health-pot','cooking-machine','fruit-vegetable-purifier','baby-bottle-warmer','garbage-disposal','ice-maker',
-  'toothbrush','mattress','motor-controller','bed','window-opener','pillow','electronic-valve',
-  'beauty-instrument','roller-shutter','shaver','hair-drier','oral-irrigator',
+  'gateway','nas','intercom',
   ...Object.values(petAndPlantCategories),
   // 运动健康
   'ab-wheel','analyzer','bracelet','cup','dumbbell','foot-bath','jump-rope','massage','massager',
@@ -77,8 +76,24 @@ export function simpleLivingDetail(category:string|undefined):category is 'mosqu
 }
 
 export function specializedKitchenDetail(category:string|undefined):boolean {
-  return ['kettle','water-dispenser','cooker','pressure-cooker','teabar','boiler','hood','integrated-stove',
+  return ['kettle','health-pot','water-dispenser','cooker','pressure-cooker','teabar','boiler','hood','integrated-stove',
     'dishwasher','sterilizer','ceiling-fan','water-softener','air-fryer','multifunction-cooking-pot','electric-steamer'].includes(category??'');
+}
+
+/** 家电类（含小家电、个护、厨房电器）统一由标准能力页呈现读写。
+ * 这些品类不再走「暂不支持」的死路，至少把设备描述里能读到的数据摆出来。 */
+const applianceReadingCategories=new Set([
+  // 厨房电器
+  'microwave-oven','oven','induction-cooker','juicer','health-pot','coffee-machine','cooking-machine',
+  'fruit-vegetable-purifier','baby-bottle-warmer','garbage-disposal','ice-maker','kettle','teabar',
+  // 个护
+  'toothbrush','shaver','hair-drier','oral-irrigator','beauty-instrument',
+  // 生活电器
+  'mattress','bed','pillow','window-opener','electronic-valve','motor-controller','roller-shutter',
+]);
+
+export function applianceReadingPage(category:string|undefined):boolean {
+  return !!category&&applianceReadingCategories.has(category);
 }
 
 export function detailServices(panel:DevicePanel|undefined):Service[] {

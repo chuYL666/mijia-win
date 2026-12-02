@@ -9,7 +9,7 @@ import {batteryOnlyCleaner} from './cleaner-battery';
 import {securityCategory} from './security-readings';
 import {bathroomCategory} from './bathroom';
 import {televisionPageEligible} from './television';
-import {applianceDetailCategory,simpleLivingDetail,specializedKitchenDetail} from './appliance-details';
+import {applianceDetailCategory,applianceReadingPage,simpleLivingDetail,specializedKitchenDetail} from './appliance-details';
 import {audioDetailEligible} from './speaker';
 import {environmentCategory} from './environment-controls';
 import {routerPageEligible} from './router';
@@ -44,6 +44,9 @@ export function presentationReady(device:Device|undefined,panel:DevicePanel|unde
  if(dedicatedPage(device.model)==='dispenser'||audioDetailEligible(device,panel))return true;
  if(environmentCategory(device,panel))return true;
  if(specializedKitchenDetail(appliance))return true;
+ // 小家电（牙刷、剃须刀、开窗器、厨电等）的数据面就是设备描述里的读数本身；
+ // 只上报电量也必须算“已就绪”，否则页面会一直当作没拿到状态而卡在加载。
+ if(applianceReadingPage(appliance))return true;
  if(televisionPageEligible(device,panel)||bathroomCategory(device,panel)||batteryOnlyCleaner(device)||securityCategory(device)||washerPageEligible(device,panel)||vacuumPageEligible(device,panel)||airerPageEligible(device,panel))return true;
  const capabilities=resolveDeviceCapabilities(panel);
  const visible=capabilities.properties.filter(p=>!['battery','battery-service','ble-battery'].includes(p.service)&&!p.name.includes('battery-level')&&sensorReadingVisible(capabilities.category,p.service,p.name));
