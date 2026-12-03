@@ -3,6 +3,7 @@ import {CameraMicrophoneFrames} from './camera-microphone-frames';
 import {CameraVoiceActivity} from './camera-voice-activity';
 import {MicrophoneConditioning} from './microphone-conditioning';
 import {decodeCameraPacket} from './camera-packet';
+import {resolveMicrophoneId,storeMicrophoneId} from './microphone-devices';
 import type{CameraEvent}from './camera-types';
 interface DecodedAudio{numberOfFrames:number;numberOfChannels:number;sampleRate:number;copyTo(target:Float32Array,options:{planeIndex:number;format:string}):void;close():void}
 interface Decoder{configure(config:object):void;decode(chunk:unknown):void;close():void;state:string;decodeQueueSize:number}
@@ -183,15 +184,7 @@ export class CameraAudio{
   if(epoch!==this.epoch)return;
   if(!navigator.mediaDevices?.getUserMedia)throw Error('当前系统视频组件 无法申请麦克风，请确认系统麦克风权限后重试。');
   try{
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{
-   channelCount:1,
-   // Headsets benefit from browser processing; a laptop microphone does not.
-   // Noise suppression eats quiet speech and auto gain lifts the fan between
-   // phrases, so both are replaced by MicrophoneConditioning below. Echo
-   // cancellation stays on: the camera audio may be playing through speakers.
-   echoCancellation:true,noiseSuppression:false,autoGainControl:false,
-   sampleRate:48000,sampleSize:16,
-  },video:false});
+  const stream=await this.openMicrophone();
   if(epoch!==this.epoch){stream.getTracks().forEach(t=>t.stop());return;}
   this.microphone=stream;if(!this.microphoneActive)throw Error('没有取得可用的麦克风音轨。');
   // Capture at the browser/device rate; convert before encoding instead of
@@ -223,6 +216,34 @@ export class CameraAudio{
   };
   this.source.connect(this.processor);this.processor.connect(this.microphoneContext.destination);
   }catch(error){if(epoch!==this.epoch)return;this.stopMicrophone();throw Error(microphoneError(error));}
+ }
+ /**
+  * Opens the capture device. A laptop exposes the built-in array next to a webcam
+  * and sometimes a virtual cable; the system default is often the webcam across
+  * the desk, so the built-in microphone is preferred and the settings page can
+  * pin another one. A pinned device that vanished falls back to the default
+  * instead of failing the call.
+  */
+ private async openMicrophone():Promise<MediaStream>{
+  const audio=(deviceId?:string)=>({
+   channelCount:1,
+   // Headsets benefit from browser processing; a laptop microphone does not.
+   // Noise suppression eats quiet speech and auto gain lifts the fan between
+   // phrases, so both are replaced by MicrophoneConditioning below. Echo
+   // cancellation stays on: the camera audio may be playing through speakers.
+   echoCancellation:true,noiseSuppression:false,autoGainControl:false,
+   sampleRate:48000,sampleSize:16,
+   ...(deviceId?{deviceId:{exact:deviceId}}:{}),
+  });
+  const deviceId=await resolveMicrophoneId();
+  if(!deviceId)return navigator.mediaDevices.getUserMedia({audio:audio(),video:false});
+  try{return await navigator.mediaDevices.getUserMedia({audio:audio(deviceId),video:false});}
+  catch(error){
+   const name=(error as {name?:string})?.name;
+   if(name!=='OverconstrainedError'&&name!=='NotFoundError')throw error;
+   storeMicrophoneId('');
+   return navigator.mediaDevices.getUserMedia({audio:audio(),video:false});
+  }
  }
  stopMicrophone():void{this.microphoneEvents?.abort();this.microphoneEvents=undefined;this.voice?.reset();this.voice=undefined;this.conditioning=undefined;++this.epoch;this.microphoneQueue=[];this.sending=false;this.processor?.disconnect();if(this.processor)this.processor.onaudioprocess=null;this.processor=undefined;this.source?.disconnect();this.source=undefined;this.microphone?.getTracks().forEach(t=>t.stop());this.microphone=undefined;if(this.encoder?.state!=='closed')this.encoder?.close();this.encoder=undefined;
   const context=this.microphoneContext;this.microphoneContext=undefined;

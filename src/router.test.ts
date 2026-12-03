@@ -2,7 +2,9 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {routerModel,routerPageEligible,routerPublicSpeed,routerSpeed,RouterState} from './router';
 import type {Device,DeviceContext,DevicePanel,Property,RouterReport} from './types';
 const context:DeviceContext={homeId:'home',generation:1,did:'router-fixture'};
-const report:RouterReport={did:context.did,model:routerModel,fetchedAt:1,network:'ok',uploadBps:0,downloadBps:1918,wifi7:true,warnings:[]};
+const report:RouterReport={did:context.did,model:routerModel,fetchedAt:1,network:'ok',connected:true,uploadBps:0,downloadBps:1918,wifi7:true,
+ displayName:'Xiaomi路由器BE6500 Pro',hardware:'RD08',romVersion:'1.1.26',redmi:false,support160m:true,meshSupport:true,countryCode:'CN',
+ uptimeSec:86400,memoryUsage:.38,memoryTotal:'512 M',cpuLoad:.126,cpuHz:'1.2GHz',cpuCore:4,temperature:57,clientCount:7,nodes:[],warnings:[]};
 afterEach(()=>{vi.useRealTimers();});
 describe('verified router projection and read lifecycle',()=>{
  it('routes unlisted router models without treating repeaters as routers',()=>{

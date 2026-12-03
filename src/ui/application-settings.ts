@@ -14,6 +14,7 @@ import {showToast} from './toast';
 import {updateCheckMessage} from '../update-feedback';
 import {AssistantAuthorizationController} from '../assistant-authorization';
 import {assistantAuthorization} from './assistant-authorization';
+import {microphoneChoices,storeMicrophoneId,storedMicrophoneId} from '../microphone-devices';
 
 export class ApplicationSettingsController{
  data?:ApplicationSettingsView;private queue=Promise.resolve();private version=0;private pending=0;private error='';
@@ -73,6 +74,19 @@ export class ApplicationSettingsController{
   if(!this.data)return;const next=structuredClone(this.data);change(next);this.data=next;const version=++this.version;++this.pending;this.changed();
   this.queue=this.queue.catch(()=>{}).then(async()=>{try{const result=await api.changeApplicationSettings(next.settings,autostart);if(this.version===version){if(this.data&&this.data.update.revision>result.update.revision)result.update=this.data.update;this.data=result;this.error='';}}catch{if(this.version===version){await this.load(true);this.error='设置未保存';}}finally{--this.pending;}this.changed();});
  }
+ /**
+  * Device names stay hidden until the app is allowed to use the microphone, so
+  * this row is filled asynchronously and refreshed once labels are available.
+  */
+ private async fillMicrophone(host:HTMLElement):Promise<void>{
+  const choices=await microphoneChoices();
+  if(!host.isConnected)return;
+  const select=dropdownSelect({label:'通话麦克风',className:'settings-select',value:storedMicrophoneId(),
+   options:[{value:'',label:'自动（优先内置麦克风）'},...choices.map(choice=>({value:choice.deviceId,label:choice.label}))],
+   change:value=>storeMicrophoneId(value)});
+  select.dataset.focusKey='app-microphone';
+  host.replaceChildren(this.row('通话麦克风',select,'摄像机对讲使用的输入设备。默认优先使用笔记本内置麦克风；如需其他设备，请先在 Windows 声音设置中启用。'));
+ }
  private row(label:string,control:HTMLElement,description=''):HTMLElement{return element('div','settings-row',settingsCopy(label,description),control);}
  private toggle(key:string,label:string,value:boolean,change:(value:boolean)=>void,description=''):HTMLElement{
   const control=settingsSwitch(label,value,change);control.dataset.focusKey=key;return this.row(label,control,description);
@@ -100,7 +114,9 @@ export class ApplicationSettingsController{
   startup.append(home);
   background.append(this.toggle('app-close-tray','关闭后在后台运行',settings.closeToTray,value=>this.save(d=>{d.settings.closeToTray=value;}),'关闭窗口后保留托盘图标与后台服务'),
    this.toggle('app-awake','查看监控时保持唤醒',settings.keepAwake,value=>this.save(d=>{d.settings.keepAwake=value;}),'防止电脑在监控窗口显示期间自动休眠'));
-  application.append(settingsGroup('启动',startup),settingsGroup('后台与电源',background));
+  const talk=element('div','settings-card');
+  application.append(settingsGroup('启动',startup),settingsGroup('后台与电源',background),settingsGroup('通话',talk));
+  void this.fillMicrophone(talk);
    if(this.error)application.append(element('p','settings-caption',this.error));return application;
   }
   const mcp=element('div','settings-mcp-layout'),connection=element('section','settings-card settings-mcp-connection');

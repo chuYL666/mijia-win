@@ -2188,6 +2188,7 @@ mod tests {
     fn router_string_code_exception_stays_on_the_exact_gateway_paths() {
         for path in [
             crate::router::INIT,
+            crate::router::STATUS,
             crate::router::ROUTERS,
             crate::router::CLIENTS,
         ] {

@@ -1290,6 +1290,31 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .router-speed-arrow { color:var(--text-secondary,#777); font-size:17px; line-height:1; }
 .router-features { position:relative; z-index:1; color:var(--text-secondary,#999); font-size:var(--device-description-size); margin:30px 0 0; }
 .router-hero>svg { position:absolute; top:48px; right:-75px; width:400px; height:400px; opacity:.35; }
+.router-hero-compact { height:auto; min-height:250px; padding:26px 15px 16px; }
+.router-badges { position:relative; z-index:1; display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+.router-badge { padding:3px 9px; border-radius:999px; background:#eef4ff; color:#4d7fd6; font-size:11px; font-weight:600; line-height:16px; }
+.router-badge-redmi { background:#ffeeec; color:#df5b4d; }
+.router-subtitle { position:relative; z-index:1; margin:12px 0 0; color:var(--text-secondary,#8a8f98); font-size:var(--device-aux-size); }
+.router-panel { margin:14px 0 0; padding:15px 15px 13px; border-radius:18px; background:var(--surface-card,#fff); box-shadow:0 1px 2px #1018280a; }
+.router-panel-title { margin:0 0 11px; font-size:14px; font-weight:600; color:var(--text-primary,#222); }
+.router-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.router-metric { display:flex; flex-direction:column; gap:1px; min-width:0; padding:11px 12px 10px; border-radius:14px; background:var(--surface-subtle,#f6f8fb); }
+.router-metric-label { color:var(--text-muted,#9aa2ad); font-size:12px; line-height:17px; }
+.router-metric-value { font-size:20px; font-weight:500; line-height:27px; color:var(--text-primary,#222); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.router-metric-detail { color:var(--text-muted,#9aa2ad); font-size:11px; line-height:15px; }
+.router-meter { display:block; height:4px; margin:5px 0 1px; border-radius:2px; background:#e3e9f2; overflow:hidden; }
+.router-meter-fill { display:block; height:100%; border-radius:2px; background:linear-gradient(90deg,#8ab6ff,#4d8bf5); }
+.router-facts { margin:13px 4px 0; color:var(--text-muted,#9aa2ad); font-size:12px; line-height:1.6; }
+.router-facts-warn { color:#c47f2c; }
+.router-nodes { list-style:none; margin:0; padding:0; }
+.router-node { display:flex; align-items:center; gap:10px; padding:8px 2px; }
+.router-node+.router-node { border-top:1px solid #00000008; }
+.router-node-dot { flex:none; width:8px; height:8px; border-radius:50%; background:#4caf72; }
+.router-node-dot.offline { background:#c9cfd8; }
+.router-node-text { display:flex; flex-direction:column; flex:1; min-width:0; }
+.router-node-name { font-size:13px; font-weight:500; color:var(--text-primary,#222); }
+.router-node-meta { color:var(--text-muted,#9aa2ad); font-size:11px; }
+.router-node-tag { flex:none; padding:2px 7px; border-radius:999px; background:#eef4ff; color:#4d7fd6; font-size:10px; font-weight:600; }
 .page-router.page-router-client { background:var(--surface-card,#fff); }
 .page-dispenser-selfcheck { background:var(--surface-card,#fff); }
 .selfcheck-history,.selfcheck-report { background:var(--surface-subtle,#f7f7f7); }

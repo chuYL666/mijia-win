@@ -74,7 +74,17 @@ export interface HomeCardEntry {
 }
 export interface HomeCardStatus {did:string;text:string;revision?:number;readStartedAt?:number;fields?:HomeCardStatusField[]}
 export interface HomeCardStatusField {id:string;value:Json|null;text:string;writable:boolean;visible:boolean;live:boolean;liveAt?:number;format:{kind:'boolean'|'enum'|'number'|'position'|'raw';label:string;options:{value:Json;text:string}[];unit:string;precision:number|null;min:number|null;max:number|null;integral:boolean;percentage:boolean};gates:{enable:{field:string;value:Json|null}[]|null;disable:{field:string;value:Json|null}[]|null;unknown:boolean}[]}
-export interface RouterReport {did:string;model:string;fetchedAt:number;network:'ok'|'unknown';uploadBps:number|null;downloadBps:number|null;wifi7:boolean|null;warnings:string[]}
+export interface RouterNode {name:string|null;hardware:string|null;romVersion:string|null;online:boolean|null;redmi:boolean|null;mesh:boolean|null}
+export interface RouterReport {
+  did:string;model:string;fetchedAt:number;network:'ok'|'unknown';
+  connected:boolean|null;
+  uploadBps:number|null;downloadBps:number|null;wifi7:boolean|null;
+  displayName:string|null;hardware:string|null;romVersion:string|null;
+  redmi:boolean|null;support160m:boolean|null;meshSupport:boolean|null;countryCode:string|null;
+  uptimeSec:number|null;memoryUsage:number|null;memoryTotal:string|null;
+  cpuLoad:number|null;cpuHz:string|null;cpuCore:number|null;temperature:number|null;
+  clientCount:number|null;nodes:RouterNode[];warnings:string[];
+}
 export interface HomeCardReport {homeId:string;generation:number;cards:HomeCardEntry[];statuses?:HomeCardStatus[];presentations?:HomeCardPresentation[]}
 export interface HomeCardResult {verified:boolean;message:string;card:HomeCardEntry|null;status?:HomeCardStatus|null;actual:HomeCardIntent|null}
 export interface SwitchGroupResult {readback?:boolean;homeId:string;requestId:string;sequence:number;target:boolean;card:HomeCardEntry;failed:string[]}
