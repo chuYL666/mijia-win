@@ -209,3 +209,45 @@ describe('camera microphone cancellation without real capture',()=>{
   expect(failed).not.toHaveBeenCalled();audio.dispose();expect(audio.microphoneActive).toBe(false);
  });
 });
+
+describe('talk-back echo ducking',()=>{
+ it('pulls the speaker down while the user speaks and restores it afterwards',async()=>{
+  const targets:number[]=[];
+  let processor:{connect:()=>void;disconnect:()=>void;onaudioprocess:((event:unknown)=>void)|null}|undefined;
+  const track=Object.assign(new EventTarget(),{stop:vi.fn(),readyState:'live',getSettings:()=>({echoCancellation:true})});
+  const stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
+  class Encoder{static isConfigSupported=async()=>({supported:true});state='configured';configure(){}encode(){}close(){this.state='closed';}}
+  class Data{close(){}}
+  vi.stubGlobal('window',{AudioEncoder:Encoder,AudioData:Data});
+  vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:async()=>stream}});
+  const gain={gain:{setTargetAtTime:(value:number)=>{targets.push(value);},value:1},connect:vi.fn(),disconnect:vi.fn()};
+  vi.stubGlobal('AudioContext',class extends EventTarget{
+   state='running';currentTime=0;destination={};
+   resume=async()=>{};
+   close=async()=>{};
+   createGain(){return gain;}
+   createMediaStreamSource(){return {connect:vi.fn(),disconnect:vi.fn()};}
+   createScriptProcessor(){processor={connect:vi.fn(),disconnect:vi.fn(),onaudioprocess:null};return processor;}
+  });
+  const audio=new CameraAudio();
+  await audio.listen(true);
+  await audio.startMicrophone(16000,async()=>{},()=>{});
+  expect(audio.microphoneActive).toBe(true);
+  expect(audio.echoCancellation).toBe(true);
+  // Idle talk-back already sits below full volume: the camera loudspeaker is
+  // what feeds the echo back into our own microphone.
+  expect(targets.at(-1)).toBeCloseTo(.5);
+  const block=(amplitude:number):void=>{
+   const samples=new Float32Array(2048);
+   for(let i=0;i<samples.length;i++)samples[i]=amplitude*Math.sin(i*.1);
+   processor!.onaudioprocess!({inputBuffer:{getChannelData:()=>samples,sampleRate:16000}});
+  };
+  block(.4);
+  expect(targets.at(-1)).toBeCloseTo(.08);
+  block(0);block(0);
+  expect(targets.at(-1)).toBeCloseTo(.5);
+  audio.stopMicrophone();
+  expect(targets.at(-1)).toBe(1);
+  audio.dispose();
+ });
+});

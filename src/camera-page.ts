@@ -116,7 +116,7 @@ export class CameraPlayer{
   this.qualityPanel.hidden=this.ptzPanel.hidden=true;
   this.qualityButton.setAttribute('aria-haspopup','dialog');this.qualityButton.setAttribute('aria-expanded','false');
   dismissOnBackdrop(this.qualityPanel,()=>this.closeQuality());this.qualityPanel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.closeQuality();}});
-  const pad=element('div','camera-ptz-pad',officialIcon('camera:ptz-pad'));for(const[d,label]of[['up','向上'],['left','向左'],['right','向右'],['down','向下']]as const){const b=button('','camera-ptz-direction',()=>{b.setAttribute('aria-busy','true');b.classList.add('is-sending');this.setMessage('正在转动云台…');void this.command({kind:'ptz',direction:d}).finally(()=>{b.setAttribute('aria-busy','false');b.classList.remove('is-sending');});});b.dataset.direction=d;b.setAttribute('aria-label',label);pad.append(b);}
+  const pad=element('div','camera-ptz-pad',officialIcon('camera:ptz-pad'));for(const[d,label]of[['up','向上'],['left','向左'],['right','向右'],['down','向下']]as const){const b=button('','camera-ptz-direction',()=>{b.classList.add('is-sending');void this.command({kind:'ptz',direction:d},false,false).finally(()=>b.classList.remove('is-sending'));});b.dataset.direction=d;b.setAttribute('aria-label',label);pad.append(b);}
   this.ptzPanel.append(pad);
   this.seek.hidden=true;
   const replayRecord=this.replayRecord;
@@ -623,7 +623,10 @@ private ensureSecondary(lensId?:number,label?:string):void{
    if(event.state==='recording'){this.setRecording(true);continue;}if(event.state==='recording-stopped'){this.setRecording(false,event.file);continue;}
    if(event.error){if(event.state==='operation-error'){if(event.file||['recordingCodecChanged','recordingLimit','recordingBackpressure','mediaSaveFailed','recordingEmpty'].includes(event.error.kind)){this.setRecording(false,event.file);this.showRecordingNotice(event.error.message,event.file);}this.showError(event.error);this.updateButtons();continue;}this.fail(event.error.message);return;}
    if(event.state==='stopped'){this.stop();return;}
-   if(event.state==='waiting-frame'&&!this.replayEmpty&&!this.player?.waitingForDecoder)this.setState('waiting-frame','等待首帧…');
+   // Only a stream that never produced a picture shows the waiting overlay. A
+   // camera that is panning briefly drops its stream, and covering the last
+   // frame with the overlay turned that pause into a black flash.
+   if(event.state==='waiting-frame'&&!this.replayEmpty&&!this.player?.waitingForDecoder&&!this.hasDecodedVideo)this.setState('waiting-frame','等待首帧…');
    if(event.file)this.setRecording(false,event.file);
    if(!event.data||this.cloudEvent)continue;
    if(event.state==='audio'){
@@ -746,7 +749,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
     throw Error('摄像头已结束通话，请重新开启。');
    }
    this.talkRevision=reply.talkRevision;
-   this.talking=true;this.setMessage('通话中');
+   this.talking=true;this.setMessage('通话中 · 本地声音已自动降低以抑制回声');
   }catch(error){if(current()){this.setMessage(normalizeError(error).message);await this.endTalk();}}
   finally{if(current()){this.talkPending=false;this.operation=false;this.updateButtons();}}
  }

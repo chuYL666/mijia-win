@@ -682,7 +682,17 @@ impl Control {
                         &serde_json::json!({"operation":operation}).to_string(),
                         key,
                     )?)?;
-                    self.wait(0x113, "moved", request.reply, 8);
+                    // The camera only acknowledges a pan with 0x113 after the
+                    // motor has stopped. Waiting for that held the direction
+                    // buttons busy for up to eight seconds and made every
+                    // following press fail as cameraBusy, even though the user
+                    // had already asked for the next direction. Sending the
+                    // command is the useful part, so report success at once and
+                    // let the frame arrive when the motor settles.
+                    let _ = request.reply.send(Ok(Reply {
+                        state: "moved",
+                        ..Reply::default()
+                    }));
                     continue;
                 }
                 Operation::Recordings if caps.playback => {

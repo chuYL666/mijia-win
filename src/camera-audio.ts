@@ -17,6 +17,17 @@ const AUDIO_RESUME_TIMEOUT=3000;
 const AUDIO_DECODE_FAILED='摄像机音轨解码失败。';
 const BUFFERED_AUDIO_LIMIT=26;
 const LIVE_AUDIO_LIMIT=.7;
+/**
+ * Talk-back ducking.
+ *
+ * The camera replays whatever its own microphone picks up, so the user hears
+ * their voice come back a few hundred milliseconds later. AEC cannot cancel
+ * that path: its reference signal is the remote stream we play, while the echo
+ * is built from our own voice. Pulling the local speaker down while the user
+ * speaks removes the loop instead of trying to cancel it.
+ */
+const TALK_GAIN=.5;
+const TALK_SPEAKING_GAIN=.08;
 
 function startAudioContext(context:AudioContext,signal:AbortSignal,message:string):Promise<void>{
  return new Promise((resolve,reject)=>{
@@ -50,6 +61,7 @@ export class CameraAudio{
  private outputLifetime?:AbortController;
  private source?:MediaStreamAudioSourceNode;private processor?:ScriptProcessorNode;private microphone?:MediaStream;private sending=false;private epoch=0;
  private microphoneContext?:AudioContext;private encoder?:Encoder;private voice?:CameraVoiceActivity;private microphoneEvents?:AbortController;private conditioning?:MicrophoneConditioning;
+ private talkDucking=false;
  private microphoneQueue:string[]=[];
  private playbackBuffered=false;private playbackPaused=false;
  setPlaybackBuffered(buffered:boolean):void{this.playbackBuffered=buffered;}
@@ -64,6 +76,18 @@ export class CameraAudio{
  private resumeOutput(context:AudioContext):Promise<void>{
   const lifetime=this.outputLifetime??=new AbortController();
   return startAudioContext(context,lifetime.signal,'本机声音输出未启动，请检查 Windows 声音输出设备。');
+ }
+ /** Ramps the speaker instead of jumping, so ducking never clicks. */
+ private setOutputGain(target:number):void{
+  const gain=this.gain?.gain;
+  if(!gain)return;
+  const now=this.context?.currentTime??0;
+  try{gain.setTargetAtTime(target,now,.06);}
+  catch{gain.value=target;}
+ }
+ private applyTalkDucking(speaking:boolean):void{
+  if(!this.talkDucking)return;
+  this.setOutputGain(speaking?TALK_SPEAKING_GAIN:TALK_GAIN);
  }
  async listen(enabled:boolean):Promise<void>{
   if(!enabled){this.closeListening();return;}
@@ -198,7 +222,11 @@ export class CameraAudio{
   // video while talking, and a 1024 block drops audio the moment the UI janks.
   this.processor=context.createScriptProcessor(2048,1,1);
   this.conditioning=new MicrophoneConditioning(rate);let samples=0;
-  if(activity)this.voice=new CameraVoiceActivity(speaking=>{if(epoch===this.epoch)activity(speaking);});
+  // The voice gate now also drives ducking, so it runs even without a caller
+  // that renders the speaking indicator.
+  this.talkDucking=true;
+  this.applyTalkDucking(false);
+  this.voice=new CameraVoiceActivity(speaking=>{if(epoch!==this.epoch)return;this.applyTalkDucking(speaking);activity?.(speaking);});
   context.addEventListener('statechange',()=>{if(epoch===this.epoch&&context.state!=='running')this.voice?.reset();},{signal});
   const enqueue=(bytes:Uint8Array)=>{if(epoch!==this.epoch)return;let binary='';bytes.forEach(b=>binary+=String.fromCharCode(b));this.microphoneQueue.push(btoa(binary));if(this.microphoneQueue.length>12){this.stopMicrophone();failed('麦克风发送未及时完成，通话已结束。');return;}if(this.sending)return;this.sending=true;void(async()=>{try{while(epoch===this.epoch&&this.microphoneQueue.length){await send(this.microphoneQueue.shift()!);}}catch(e){if(epoch===this.epoch){this.stopMicrophone();failed((e as Error)?.message??'麦克风发送中断。');}}finally{if(epoch===this.epoch)this.sending=false;}})();};
   const fail=(message:string)=>{if(epoch===this.epoch){this.stopMicrophone();failed(message);}};
@@ -231,8 +259,11 @@ export class CameraAudio{
    // Noise suppression eats quiet speech and auto gain lifts the fan between
    // phrases, so both are replaced by MicrophoneConditioning below. Echo
    // cancellation stays on: the camera audio may be playing through speakers.
+   // Do not pin sampleRate here: asking the browser to resample the capture
+   // path can quietly disable the platform echo canceller, which only runs on
+   // the native stream. The resampler in CameraMicrophoneFrames converts to the
+   // 8/16 kHz the camera expects.
    echoCancellation:true,noiseSuppression:false,autoGainControl:false,
-   sampleRate:48000,sampleSize:16,
    ...(deviceId?{deviceId:{exact:deviceId}}:{}),
   });
   const deviceId=await resolveMicrophoneId();
@@ -245,7 +276,13 @@ export class CameraAudio{
    return navigator.mediaDevices.getUserMedia({audio:audio(),video:false});
   }
  }
- stopMicrophone():void{this.microphoneEvents?.abort();this.microphoneEvents=undefined;this.voice?.reset();this.voice=undefined;this.conditioning=undefined;++this.epoch;this.microphoneQueue=[];this.sending=false;this.processor?.disconnect();if(this.processor)this.processor.onaudioprocess=null;this.processor=undefined;this.source?.disconnect();this.source=undefined;this.microphone?.getTracks().forEach(t=>t.stop());this.microphone=undefined;if(this.encoder?.state!=='closed')this.encoder?.close();this.encoder=undefined;
+ /** What the capture device actually applied; some drivers silently drop echo
+  * cancellation once a device id is pinned, which shows up as loud echo. */
+ get echoCancellation():boolean|undefined{
+  const track=this.microphone?.getAudioTracks()[0] as (MediaStreamTrack&{getSettings?:()=>MediaTrackSettings})|undefined;
+  return track?.getSettings?.().echoCancellation;
+ }
+ stopMicrophone():void{this.talkDucking=false;this.setOutputGain(1);this.microphoneEvents?.abort();this.microphoneEvents=undefined;this.voice?.reset();this.voice=undefined;this.conditioning=undefined;++this.epoch;this.microphoneQueue=[];this.sending=false;this.processor?.disconnect();if(this.processor)this.processor.onaudioprocess=null;this.processor=undefined;this.source?.disconnect();this.source=undefined;this.microphone?.getTracks().forEach(t=>t.stop());this.microphone=undefined;if(this.encoder?.state!=='closed')this.encoder?.close();this.encoder=undefined;
   const context=this.microphoneContext;this.microphoneContext=undefined;
   if(context&&context.state!=='closed')void context.close().catch(()=>{});
  }
