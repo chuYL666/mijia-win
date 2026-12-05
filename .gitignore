@@ -4,7 +4,9 @@ artifacts/
 release-assets/
 src-tauri/target/
 src-tauri/gen/
-src-tauri/media-decoder/
+# Keep the FFmpeg runtime DLLs tracked: they are needed to build a working bundle.
+# Only the source tarball used to rebuild them stays out of git.
+src-tauri/media-decoder/ffmpeg-source.tar.xz
 .tools/
 research/
 deliverables/
