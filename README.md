@@ -55,6 +55,12 @@ npm ci
 npm run tauri -- dev
 ```
 
+Windows 上要编出可用的便携版（x86_64-pc-windows-gnu + MSYS2），环境有两个容易踩的坑：MSYS2 的 `bin` 必须排在 Rust 工具链目录**之前**，否则 `gcc` 会加载错的 `libgcc_s_seh-1.dll` 静默退出；`~/.rustup` 缺少 `toolchains` 时 `cargo.exe` 只是会联网同步的代理，会卡住不动。仓库里的 [`docs/cloud-setup`](docs/cloud-setup/README.md) 提供三个脚本，自动检查环境、安装依赖并编译：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\docs\cloud-setup\1-check-env.ps1
+```
+
 ## 反馈与许可
 
 查看 [更新日志](CHANGELOG.md)，或在 [GitHub Issues](https://github.com/chuYL666/mijia-win/issues) 提交版本号、系统版本和脱敏后的复现步骤。
