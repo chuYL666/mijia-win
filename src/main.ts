@@ -7,6 +7,7 @@ import {IdentityIndex} from './identity-index';
 import {notice,type Notice} from './ui/notice';
 import {curtainView} from './ui/curtain-view';
 import {deviceCardView} from './ui/device-card-view';
+import {monitorCardView,MONITOR_CARD_ID} from './ui/monitor-card';
 import {updateCardControls} from './ui/card-controls';
 import {CardControlSession} from './card-control-session';
 import {SwitchGroupSession} from './switch-group-session';
@@ -548,6 +549,7 @@ export class App {
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
   private monitorMinimized=false;
   private monitorOpening=false;
+  private monitorCardSignature='';
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -1126,7 +1128,8 @@ export class App {
     // the inventory poll too, rather than falling back to a full workspace render.
     if(this.roomId==='@scenes'&&this.root.querySelector('.home-screen .scene-dashboard')){this.homeCardChanged();return true;}
     const grid=this.root.querySelector<HTMLElement>('.home-screen .device-grid');
-    const devices=this.filteredDevices();if(!grid||!devices.length)return false;
+    const devices=this.filteredDevices(),monitorActive=this.monitorCardActive();
+    if(!grid||(!devices.length&&!monitorActive))return false;
     const unassigned=(snapshot:HomeSnapshot)=>snapshot.devices.some(d=>!d.roomId||!this.currentHome()?.rooms.some(r=>r.id===d.roomId));
     if(unassigned(previous)!==unassigned(this.snapshot))return false;
     const home=grid.closest<HTMLElement>('.home-screen'),scrollTop=home?.scrollTop??0;
@@ -1140,6 +1143,16 @@ export class App {
       if(previous&&node!==previous)preserveDeviceArtwork(previous,node);
       retained.add(node);const current=grid.children[index];if(current!==node)grid.insertBefore(node,current??null);
     });
+    // The monitor tile is not a device card: it is appended after the last device
+    // so index-based insertion above never shifts it into a device position.
+    const monitor=grid.querySelector<HTMLElement>(':scope > .monitor-card');
+    let monitorNode:HTMLElement|undefined;
+    if(monitorActive){
+      const signature=this.monitorDevices().map(device=>`${device.did}:${device.online?1:0}`).join(',');
+      monitorNode=monitor&&this.monitorCardSignature===signature?monitor:this.renderMonitorCard();
+      if(monitor&&monitorNode!==monitor)monitor.remove();
+      grid.append(monitorNode);retained.add(monitorNode);
+    }else monitor?.remove();
     for(const node of [...grid.children])if(!retained.has(node as HTMLElement))node.remove();
     if(home)home.scrollTop=scrollTop;
     if(active){
@@ -1148,7 +1161,7 @@ export class App {
       const target=active.isConnected?active:replacement??grid.parentElement;
       if(target&&document.activeElement!==target)target.focus({preventScroll:true});
     }
-    sizeDeviceGrid(grid,devices.map(d=>d.did));this.homeCardChanged();return true;
+    sizeDeviceGrid(grid,monitorNode?[...devices.map(d=>d.did),MONITOR_CARD_ID]:devices.map(d=>d.did));this.homeCardChanged();return true;
   }
 
   private renderWorkspace(): HTMLElement {
@@ -1215,11 +1228,13 @@ export class App {
     } else if (!this.snapshot && this.homeError) content.append(emptyState('暂时无法获取设备', '请重试或切换家庭。'));
     else if (!this.preferences.view && this.snapshot) content.append(emptyState('本地设置未读取','读取设置后显示设备。'));
     else if(this.roomId==='@scenes')content.append(this.renderHomeScenes());
-    else if (!this.filteredDevices().length) content.append(emptyState('暂无设备','可切换房间，或在设置中查看隐藏的设备。',null));
+    else if (!this.filteredDevices().length && !this.monitorCardActive()) content.append(emptyState('暂无设备','可切换房间，或在设置中查看隐藏的设备。',null));
     else {
       const grid = element('div', 'device-grid');
       queueMicrotask(()=>sizeDeviceGrid(grid));
-      for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device)); content.append(grid);
+      for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
+      if(this.monitorCardActive())grid.append(this.renderMonitorCard());
+      content.append(grid);
     }
     main.append(content);
     return main;
@@ -1436,7 +1451,26 @@ export class App {
   }
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
-    return preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
+    const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
+    // Cameras collapse into one monitor tile; the wall stays the only camera view.
+    return this.monitorCardActive()?devices.filter(device=>!monitorEligible(device)):devices;
+  }
+  /** Every eligible camera of this household, independent of the selected room. */
+  private monitorDevices():Device[]{
+    const preferences=this.preferences.view;
+    if(!preferences||!this.session?.loggedIn)return [];
+    return localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],'*',preferences,false,this.homeCards?.cards).filter(monitorEligible);
+  }
+  private monitorCardActive():boolean{
+    return !this.arrangement&&!this.drag.active&&this.monitorDevices().length>0;
+  }
+  private renderMonitorCard():HTMLElement{
+    const devices=this.monitorDevices();
+    this.monitorCardSignature=devices.map(device=>`${device.did}:${device.online?1:0}`).join(',');
+    return monitorCardView({devices,size:'large',running:this.monitorRunning,open:()=>{
+      if(this.arrangement||this.drag.active||this.monitorOpening)return;
+      void this.beginMonitor();
+    }});
   }
   private sceneDevices():Device[]{
     const preferences=this.preferences.view;

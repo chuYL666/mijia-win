@@ -107,7 +107,7 @@ assert.deepEqual(windowsRelease({ ...release, assets: [
 assert.deepEqual(windowsRelease({ ...release, assets: [{ ...portable, state: 'open' }] }), { tag, portable: null });
 assert.deepEqual(windowsRelease({ ...release, assets: [
  { name: `mijia-desktop-${tag}-windows-x64-portable.zip`, state: 'uploaded', browser_download_url: `${releasesPage}/download/${tag}/mijia-desktop-${tag}-windows-x64-portable.zip` },
-] }), { tag, portable: null });
+] }), { tag, portable: `${releasesPage}/download/${tag}/mijia-desktop-${tag}-windows-x64-portable.zip` });
 for(const asset of ['demo/index.html','demo/fonts/MiSansVF.ttf','app-icon-blue.svg','licenses/THIRD_PARTY_NOTICES.md','_next/static/']){
  if(!page.includes(base+'/'+asset))throw Error('Missing Pages asset URL: '+asset);
 }

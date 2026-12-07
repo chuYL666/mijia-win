@@ -10,7 +10,11 @@ const targets = {'windows-x64':'x86_64-pc-windows-msvc','linux-x64':'x86_64-unkn
 const platform = process.argv[2], target = targets[platform];
 if (!target) throw Error('Expected a supported platform identifier.');
 const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-const release = path.resolve('src-tauri', 'target', target, 'release'), bundle = path.join(release, 'bundle');
+// A local GNU-toolchain build produces the same Windows binary; CI still builds
+// the MSVC target. Prefer the requested target directory, then the GNU one.
+const requested = path.resolve('src-tauri', 'target', target, 'release');
+const fallback = target === 'x86_64-pc-windows-msvc' ? path.resolve('src-tauri', 'target', 'x86_64-pc-windows-gnu', 'release') : requested;
+const release = fs.existsSync(path.join(requested, 'mijia-desktop.exe')) || !fs.existsSync(path.join(fallback, 'mijia-desktop.exe')) ? requested : fallback, bundle = path.join(release, 'bundle');
 const output = path.resolve('artifacts', platform); fs.mkdirSync(output, {recursive:true});
 const prefix = `mijia-desktop-v${version}-${platform}`, files = [];
 function walk(directory) { return fs.readdirSync(directory, {withFileTypes:true}).flatMap(entry => entry.isDirectory() ? walk(path.join(directory, entry.name)) : [path.join(directory, entry.name)]); }

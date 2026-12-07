@@ -58,6 +58,8 @@ pub(super) struct DisplayPlan {
     pub(super) group: Option<super::switch_group::GroupPlan>,
     items: Vec<TextItem>,
     switch_states: Vec<Property>,
+    /// Live electric power (watts) for outlet tiles, already de-scaled.
+    meter: Option<(Property, f64)>,
     language: Value,
 }
 struct TextItem {
@@ -83,6 +85,7 @@ pub(super) async fn compile(
         group: None,
         items: vec![],
         switch_states: vec![],
+        meter: None,
         language: Value::Null,
     };
     if battery_only_cleaner(&device.model, device.spec_type.as_deref()) {
@@ -134,6 +137,7 @@ pub(super) async fn compile(
         .cloned()
         .collect();
     result.shortcut = compile_panel(config, device, &panel)?;
+    result.meter = crate::energy::card_power(device, &panel).map(|(p, divisor)| (p.clone(), divisor));
     result.items = compile_items(config, device, &panel);
     if !result.items.is_empty() && device.online {
         if let Some(urn) = panel.spec_type {
@@ -255,6 +259,7 @@ pub(super) async fn read(cloud: &Cloud, home:&str, plans: &[std::sync::Arc<Displ
             }
         };
         for property in &plan.switch_states { queue(key(&plan.device, property)); }
+        if let Some((meter, _)) = &plan.meter { queue(key(&plan.device, meter)); }
         if let Some(group) = &plan.group {
             for address in group.keys(&plan.device) { queue(address); }
         }
@@ -306,7 +311,12 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
         return None;
     }
     let fields = describe_fields(plan, readings);
-    if let Some(text) = switch_state_text(plan, readings) {
+    let power = meter_text(plan, readings);
+    if let Some(mut text) = switch_state_text(plan, readings) {
+        if let Some(power) = power {
+            text.push(' ');
+            text.push_str(&power);
+        }
         return Some(HomeCardStatus {
             did: plan.device.did.clone(),
             text,
@@ -316,7 +326,7 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
         });
     }
     let mut seen = HashSet::new();
-    let text = plan
+    let mut text = plan
         .items
         .iter()
         .filter_map(|item| {
@@ -326,6 +336,12 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
         })
         .collect::<Vec<_>>()
         .join(" ");
+    if let Some(power) = power {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&power);
+    }
     (!text.is_empty() || !fields.is_empty()).then(|| HomeCardStatus {
         did: plan.device.did.clone(),
         text,
@@ -334,6 +350,37 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
         fields,
     })
 }
+
+/// The caption shows watts only while the outlet is on and the reading is live;
+/// a cached or unknown value would otherwise look like a current measurement.
+fn meter_text(plan: &DisplayPlan, readings: &Readings) -> Option<String> {
+    let (property, divisor) = plan.meter.as_ref()?;
+    let address = key(&plan.device, property);
+    if !readings.live.contains(&address) {
+        return None;
+    }
+    let on = plan
+        .switch_states
+        .iter()
+        .map(|p| readings.statuses.get(&key(&plan.device, p)).and_then(truth))
+        .collect::<Vec<_>>();
+    if !on.is_empty() && on.iter().all(|state| *state == Some(false)) {
+        return None;
+    }
+    let watts = readings.statuses.get(&address)?.as_f64()? / divisor;
+    if !watts.is_finite() || !(0.0..=30_000.0).contains(&watts) {
+        return None;
+    }
+    let number = if watts < 10.0 {
+        format!("{watts:.2}")
+    } else if watts < 100.0 {
+        format!("{watts:.1}")
+    } else {
+        format!("{watts:.0}")
+    };
+    Some(format!("{number}W"))
+}
+
 
 pub(super) fn field_id(p: &Property) -> String {
     format!("{}:{}", p.siid, p.piid)
@@ -482,6 +529,7 @@ fn describe_fields(plan: &DisplayPlan, readings: &Readings) -> Vec<StatusField> 
         });
     }
     if !fields.is_empty() {
+        meter_field(plan, readings, &mut fields, &mut seen);
         return fields;
     }
     for item in &plan.items {
@@ -522,7 +570,53 @@ fn describe_fields(plan: &DisplayPlan, readings: &Readings) -> Vec<StatusField> 
             }
         }
     }
+    meter_field(plan, readings, &mut fields, &mut seen);
     fields
+}
+fn meter_field(
+    plan: &DisplayPlan,
+    readings: &Readings,
+    fields: &mut Vec<StatusField>,
+    seen: &mut HashSet<String>,
+) {
+    let Some((property, divisor)) = &plan.meter else {
+        return;
+    };
+    let address = key(&plan.device, property);
+    if !seen.insert(field_id(property)) {
+        return;
+    }
+    let live = readings.live.contains(&address);
+    let raw = readings.statuses.get(&address).cloned();
+    let text = raw
+        .as_ref()
+        .and_then(Value::as_f64)
+        .map(|value| value / divisor)
+        .filter(|value| value.is_finite() && (0.0..=30_000.0).contains(value))
+        .map(|value| {
+            let number = if value < 10.0 {
+                format!("{value:.2}")
+            } else if value < 100.0 {
+                format!("{value:.1}")
+            } else {
+                format!("{value:.0}")
+            };
+            format!("{number}W")
+        })
+        .unwrap_or_default();
+    let mut format = base_format(property, "power", "功率".into());
+    format.unit = "W".into();
+    format.precision = Some(2);
+    fields.push(StatusField {
+        id: field_id(property),
+        value: raw,
+        text,
+        writable: false,
+        visible: true,
+        live,
+        format,
+        gates: vec![],
+    });
 }
 // Relay mode remains a control restriction in switch_mode. The homepage
 // caption reports each actual on/off channel, never a wireless/flex mode count.
@@ -708,6 +802,7 @@ mod tests {
                 .collect(),
             items: compile_items(&config(), &device, &panel),
             shortcut: compile_panel(&config(), &device, &panel).unwrap(),
+            meter: None,
             device,
             language,
         }
@@ -754,6 +849,48 @@ mod tests {
     }
     fn property(iid: u32, name: &str, format: &str, unit: &str, range: Value) -> Value {
         json!({"iid":iid,"type":format!("urn:miot-spec-v2:property:{name}:00000000:fixture:1"),"description":name,"format":format,"access":["read","notify","write"],"unit":unit,"value-range":range})
+    }
+    #[test]
+    fn outlet_caption_shows_live_watts_only_while_on() {
+        let mut plan = plan(
+            simple(
+                "outlet",
+                json!([property(1, "on", "bool", "none", Value::Null)]),
+            ),
+            Value::Null,
+        );
+        plan.shortcut = None;
+        plan.meter = Some((
+            property(9, "electric-power", "float", "watt", json!([0.0, 65535.0, 0.01])),
+            10.0,
+        ));
+        let on = describe(
+            &plan,
+            &readings(&plan, &[(2, 1, json!(true)), (2, 9, json!(123.0))]),
+        )
+        .unwrap();
+        assert_eq!(on.text, "开 12.3W");
+        let meter = on.fields.iter().find(|field| field.id == "2:9").unwrap();
+        assert!(meter.live);
+        assert_eq!(meter.text, "12.3W");
+        assert_eq!(meter.format.unit, "W");
+        // A relay that reports off must not advertise standby watts.
+        assert_eq!(
+            describe(
+                &plan,
+                &readings(&plan, &[(2, 1, json!(false)), (2, 9, json!(0.4))])
+            )
+            .unwrap()
+            .text,
+            "关"
+        );
+        // Without a live read the caption keeps the plain state text.
+        assert_eq!(
+            describe(&plan, &readings(&plan, &[(2, 1, json!(true))]))
+                .unwrap()
+                .text,
+            "开"
+        );
     }
     #[test]
     fn structured_switch_fields_preserve_channel_order_and_live_provenance() {

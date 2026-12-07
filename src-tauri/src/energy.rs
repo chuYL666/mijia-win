@@ -42,6 +42,35 @@ fn meter_property<'a>(panel: &'a DevicePanel, name: &str) -> Option<&'a crate::m
         && matches!(p.format.as_str(), "uint8" | "uint16" | "uint32" | "uint64" |
             "int8" | "int16" | "int32" | "int64" | "float" | "double")).then_some(p)
 }
+/// Live power for the home card caption. Only the standard outlet service and a
+/// declared `watt` unit are accepted, so an air-conditioner partner never leaks
+/// its own counter into an outlet tile.
+pub(crate) fn card_power<'a>(
+    device: &Device,
+    panel: &'a DevicePanel,
+) -> Option<(&'a crate::models::Property, f64)> {
+    if device.did != panel.did
+        || device.model != panel.model
+        || panel.unsupported_reason.is_some()
+        || device.split_route.is_some()
+        || !panel
+            .spec_type
+            .as_deref()
+            .is_some_and(|t| t.starts_with("urn:miot-spec-v2:device:outlet:"))
+    {
+        return None;
+    }
+    let property = meter_property(panel, "electric-power")
+        .filter(|p| p.unit.as_deref() == Some("watt"))?;
+    // Same model table as the statistics page; see `outletPowerDivisor` in
+    // src/energy.ts. chuangmi.plug.212a01 labels 0.01 W, cp1m reports 0.1 W.
+    let divisor = match device.model.as_str() {
+        "cuco.plug.cp1m" | "cuco.plug.cp1md" | "cuco.plug.cp2" | "cuco.plug.cp2d" => 10.0,
+        "zimi.plug.zncz01" | "chuangmi.plug.212a01" => 100.0,
+        _ => 1.0,
+    };
+    Some((property, divisor))
+}
 fn scale(device: &Device, panel: &DevicePanel) -> Option<f64> {
     if device.model == "lumi.acpartner.mcn02" {
         return Some(1000.0);

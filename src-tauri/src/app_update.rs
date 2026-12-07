@@ -16,6 +16,27 @@ pub mod portable;
 pub mod result;
 const REPOSITORY: &str = "chuYL666/mijia-win";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
+/// The household download site mirrors every release asset under `gh/`, which is
+/// usually much faster than the GitHub asset CDN in mainland China. The share
+/// code is the site's public gate; it is part of the URL, not a credential.
+const SITE_HOST: &str = "fcbox-apk-center.app.workbuddy.host";
+const SITE_SHARECODE: &str = "53XWPMSNJ2";
+fn site_url(name: &str) -> String {
+    format!("https://{SITE_HOST}/gh/{name}?sharecode={SITE_SHARECODE}")
+}
+/// Every site download must stay on the mirror path with the public gate.
+fn site_asset(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some(SITE_HOST)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && url.path().starts_with("/gh/")
+        && url
+            .query()
+            .is_some_and(|query| query == format!("sharecode={SITE_SHARECODE}"))
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -213,7 +234,68 @@ impl Updates {
             s.message = error.message.clone();
         });
     }
+    fn update_target(&self) -> &'static str {
+        if self.status().package_kind == "portable" {
+            "windows-x86_64-portable"
+        } else {
+            "windows-x86_64"
+        }
+    }
+    fn package_name(&self, remote: &semver::Version) -> String {
+        format!(
+            "mijia-desktop-v{remote}-windows-x64-{}",
+            if self.status().package_kind == "portable" {
+                "portable.zip"
+            } else {
+                "setup.exe"
+            }
+        )
+    }
+    /// The mirrored manifest is one small request on the CDN that also serves the
+    /// package, so a mainland connection pays no GitHub round trip. Any failure
+    /// falls back to the GitHub discovery below.
+    async fn site_discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
+        let manifest: serde_json::Value = json_get(&self.client, &site_url("latest.json")).await?;
+        let remote = semver::Version::parse(
+            manifest["version"]
+                .as_str()
+                .ok_or_else(|| issue("更新信息缺少版本号。"))?
+                .trim_start_matches('v'),
+        )
+        .map_err(|_| issue("发布版本号无效。"))?;
+        let local = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        if remote < local {
+            // A stale mirror must never hide a newer GitHub build.
+            return Err(issue("站内更新信息已过期。"));
+        }
+        self.change(app, |s| {
+            s.latest_version = Some(remote.to_string());
+            s.download_url = None;
+        });
+        if remote == local {
+            return Ok(None);
+        }
+        let update = app
+            .updater_builder()
+            .target(self.update_target())
+            .build()
+            .map_err(|_| issue("更新配置无效。"))?
+            .restore_update(manifest)
+            .map_err(|_| issue("更新清单或签名信息无效。"))?
+            .ok_or_else(|| issue("更新版本信息不一致。"))?;
+        let name = self.package_name(&remote);
+        if update.version.trim_start_matches('v') != remote.to_string()
+            || !site_asset(&update.download_url)
+            || !update.download_url.path().ends_with(&name)
+        {
+            return Err(issue("更新包与当前版本或平台不匹配。"));
+        }
+        Ok(Some(Discovery::Signed(update)))
+    }
     async fn discover(&self, app: &tauri::AppHandle) -> Result<Option<Discovery>> {
+        if let Ok(found) = self.site_discover(app).await {
+            return Ok(found);
+        }
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
@@ -267,28 +349,15 @@ impl Updates {
             return Err(issue("更新信息来源不可信。"));
         }
         let manifest: serde_json::Value = json_get(&self.client, manifest_url.as_str()).await?;
-        let kind = self.status().package_kind;
-        let target = if kind == "portable" {
-            "windows-x86_64-portable"
-        } else {
-            "windows-x86_64"
-        };
         let update = app
             .updater_builder()
-            .target(target)
+            .target(self.update_target())
             .build()
             .map_err(|_| issue("更新配置无效。"))?
             .restore_update(manifest)
             .map_err(|_| issue("更新清单或签名信息无效。"))?
             .ok_or_else(|| issue("更新版本信息不一致。"))?;
-        let name = format!(
-            "mijia-desktop-v{remote}-windows-x64-{}",
-            if kind == "portable" {
-                "portable.zip"
-            } else {
-                "setup.exe"
-            }
-        );
+        let name = self.package_name(remote);
         if update.version.trim_start_matches('v') != remote.to_string()
             || !release_asset(&update.download_url, &tag, &name)
             || !release.assets.iter().any(|a| {
@@ -525,20 +594,20 @@ pub async fn start_app_update(app: tauri::AppHandle) -> Result<Status> {
     Ok(status)
 }
 
-/// 只接受本仓库发布附件下的下载地址，避免把任意链接交给浏览器。
+/// 只接受本仓库发布附件或自己的下载站，避免把任意链接交给浏览器。
 #[tauri::command]
 pub fn open_app_download(url: String) -> Result<()> {
     let parsed = url::Url::parse(&url).map_err(|_| issue("下载地址无效。"))?;
-    if parsed.scheme() != "https"
-        || parsed.host_str() != Some("github.com")
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || !parsed
+    let github = parsed.scheme() == "https"
+        && parsed.host_str() == Some("github.com")
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+        && parsed
             .path()
-            .starts_with(&format!("/{REPOSITORY}/releases/download/"))
-    {
+            .starts_with(&format!("/{REPOSITORY}/releases/download/"));
+    if !github && !site_asset(&parsed) {
         return Err(issue("下载地址无效。"));
     }
     crate::platform_paths::open_browser(&url).map_err(|_| issue("无法打开下载页。"))
