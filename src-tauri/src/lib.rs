@@ -19,6 +19,7 @@ mod cooking;
 mod observed_properties;
 pub mod cloud_assistant;
 pub mod crypto;
+pub mod dashboard;
 #[cfg(feature = "desktop")]
 mod desktop_idle;
 mod device_artwork;
@@ -820,6 +821,16 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn dashboard_history(
+        state: tauri::State<'_, AppState>,
+        home_id: String,
+        generation: u64,
+        hours: u32,
+    ) -> Result<crate::dashboard::History> {
+        state.dashboard_history(home_id, generation, hours).await
+    }
+
+    #[tauri::command]
     async fn change_home_card(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1550,6 +1561,7 @@ mod desktop {
                 run_home_scene,
                 router_overview,
                 router_rates,
+                dashboard_history,
                 change_home_card,
                 confirm_home_card,
                 device_panel,

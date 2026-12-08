@@ -66,7 +66,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,overviewCounts,type DashboardPoint} from './dashboard';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,overviewCounts,type DashboardPoint} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -565,6 +565,8 @@ export class App {
   // 数据看板：本地每 5 分钟采样一次，只存当前家庭，保留 7 天。
   private dashboardPoints:DashboardPoint[]=[];
   private dashboardTimer?:ReturnType<typeof setInterval>;
+  /** 已经补过云端历史的家庭+世代，避免每次渲染都重拉。 */
+  private dashboardHistoryFor?:string;
   private dashboardSampledAt=0;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
@@ -989,6 +991,7 @@ export class App {
       if(this.pendingHomeChoice?.session===session&&this.pendingHomeChoice.homeId===homeId){rememberHome(session,homeId);this.pendingHomeChoice=undefined;}
       this.snapshot = snapshot;
       this.dashboardPoints = loadPoints(snapshot.homeId);
+      this.dashboardHistoryFor = undefined;
       this.scenes.connect(snapshot);
       // Only inventory, task membership and local layout gate the first paint.
       // Batched shortcut states update the mounted cards independently.
@@ -1540,6 +1543,24 @@ export class App {
     if(this.dashboardTimer)clearInterval(this.dashboardTimer);
     this.sampleDashboard();
     this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
+    void this.loadDashboardHistory();
+  }
+  /** 本地采样只能攒「从今往后」的点，所以进首页时向云端补一次最近 24 小时，
+   *  按 2 分钟桶并进本地存储，趋势图立刻就有曲线。 */
+  private async loadDashboardHistory():Promise<void>{
+    const snapshot=this.snapshot;
+    if(!snapshot||this.dashboardHistoryFor===`${snapshot.homeId}:${snapshot.generation}`)return;
+    const key=`${snapshot.homeId}:${snapshot.generation}`;
+    this.dashboardHistoryFor=key;
+    try{
+      const history=await api.dashboardHistory(snapshot.homeId,snapshot.generation,24);
+      if(this.disposed||this.snapshot?.homeId!==snapshot.homeId||this.snapshot.generation!==snapshot.generation)return;
+      this.dashboardPoints=mergeHistory(snapshot.homeId,history);
+      this.patchDashboard();
+    }catch{
+      // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。
+      if(this.dashboardHistoryFor===key)this.dashboardHistoryFor=undefined;
+    }
   }
   /** 「立即刷新」：立刻采一次并只换看板节点。 */
   private refreshDashboard():void{

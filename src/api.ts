@@ -174,6 +174,7 @@ export const api = {
   runHomeScene:(homeId:string,generation:number,sceneId:string,requestId:string)=>call<void>('run_home_scene',{homeId,generation,sceneId,requestId}),
   routerOverview:(context:DeviceContext)=>call<import('./types').RouterReport>('router_overview',{...context}),
   routerRates:(context:DeviceContext)=>call<import('./types').RouterRates>('router_rates',{...context}),
+  dashboardHistory:(homeId:string,generation:number,hours:number)=>call<import('./dashboard').DashboardHistory>('dashboard_history',{homeId,generation,hours}),
   changeHomeCard:(context:DeviceContext,intent:import('./types').HomeCardIntent)=>desktopWidgets.control(intent,false,context),
   confirmHomeCard:(context:DeviceContext,intent:import('./types').HomeCardIntent)=>desktopWidgets.control(intent,true,context),
   deviceUiResources: (context: DeviceContext) => call<DeviceUiResources>('device_ui_resources', { ...context }),

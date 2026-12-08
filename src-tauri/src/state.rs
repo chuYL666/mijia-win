@@ -899,6 +899,33 @@ impl AppState {
         self.handle(&cloud, result).await
     }
 
+    /// 看板云端历史：按指标各找一台设备读时序，只读不写。
+    pub async fn dashboard_history(
+        &self,
+        home_id: String,
+        generation: u64,
+        hours: u32,
+    ) -> Result<crate::dashboard::History> {
+        let (cloud, devices, owner) = {
+            let inner = self.inner.lock().await;
+            inner.check(&home_id, generation)?;
+            let cloud = inner.cloud.as_ref().ok_or_else(AppError::auth)?.clone();
+            let owner = inner
+                .homes
+                .iter()
+                .find(|h| h.id == home_id)
+                .map(|h| h.owner_id.clone())
+                .ok_or_else(AppError::stale)?;
+            (cloud, inner.devices.clone(), owner)
+        };
+        let load = crate::dashboard::load(&cloud, &self.specs, &devices, &owner, hours);
+        let result = tokio::time::timeout(Duration::from_secs(25), load)
+            .await
+            .map_err(|_| AppError::new("network", "读取看板历史超时，请重试。", true))?;
+        self.inner.lock().await.check(&home_id, generation)?;
+        result
+    }
+
     pub async fn router_rates(
         &self,
         home_id: String,

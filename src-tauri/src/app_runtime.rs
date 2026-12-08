@@ -208,8 +208,7 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         menu::{Menu, MenuItem, Submenu},
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     };
-    let open = MenuItem::with_id(app, "open", "显示主界面", true, None::<&str>)?;
-    let monitor = MenuItem::with_id(app, "monitor", "监控大屏", true, None::<&str>)?;
+    let monitor = MenuItem::with_id(app, "monitor", "监控九宫格", true, None::<&str>)?;
     // 音箱控制不依赖主界面是否可见：直接走音箱自己的播放器命令。
     let previous = MenuItem::with_id(app, "speaker-previous", "上一首", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "speaker-next", "下一首", true, None::<&str>)?;
@@ -219,10 +218,10 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let check = MenuItem::with_id(app, "check-update", "检测更新", true, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "重新启动", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
-    // 末三项固定顺序：检测更新 / 设置 / 退出（退出永远在最下面）。
+    // 左键单击图标直接亮出主界面，所以菜单里不再单列「显示主界面」。
     let menu = Menu::with_items(
         app,
-        &[&open, &monitor, &speaker, &restart, &check, &settings, &exit],
+        &[&speaker, &monitor, &restart, &check, &settings, &exit],
     )?;
     let mut builder = TrayIconBuilder::with_id("mijia-main")
         .tooltip("米家Desktop")

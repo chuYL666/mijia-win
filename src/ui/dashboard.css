@@ -27,6 +27,9 @@
 }
 .dashboard-card-head { display:flex; align-items:center; justify-content:space-between; }
 .dashboard-card-label { font-size:12px; color:var(--text-secondary,#8c959c); }
+.dashboard-card-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.dashboard-card-when { font-size:11px; color:var(--text-tertiary,#a8b0b6); font-variant-numeric:tabular-nums; }
+.dashboard-card[data-stale="true"] .dashboard-card-value strong { color:var(--text-secondary,#8c959c); }
 .dashboard-card-value { margin:0; display:flex; align-items:baseline; gap:4px; }
 .dashboard-card-value strong { font-size:22px; line-height:26px; color:var(--text,#171717); font-variant-numeric:tabular-nums; }
 .dashboard-card-unit { font-size:12px; color:var(--text-secondary,#8c959c); }

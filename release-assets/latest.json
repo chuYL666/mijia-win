@@ -1,15 +1,15 @@
 {
-  "version": "1.3.1",
-  "notes": "1.3.1 — 2026-12-08\n\n- 数据看板不用再等了：采样从 5 分钟一个点改成 2 分钟一个点，界面每 30 秒自动刷新当前值，卡片读数一变就顺手补一次采样；标题右边新增「立即刷新」，点一下马上重读并更新，右上角还会显示最近一次采样的时间。同一时间窗内读数没变就不重写本地存储。\n- 路由器卡片网速全部常显：之前每轮只读第一台路由器的速率，家里有多台时其余几台永远只显示房间名。现在每台在线路由器都会分别读取，单台失败只算它自己的失败次数，连续失败三次后暂停 5 分钟再重试，不会因为早期一次失败就永久没有网速。\n- 托盘右键菜单新增「检测更新」，点一下就把窗口叫出来并立即检查；有新版本直接弹窗，已经是最新版本会提示「已是最新版本」。末三项固定为：检测更新、设置、退出。",
-  "pub_date": "2026-12-08T06:22:42.855Z",
+  "version": "1.3.2",
+  "notes": "1.3.2 — 2026-12-08\n\n- 修复数据看板一直显示「--」：之前要求字段必须是「实时观测读」才算数，一旦这次读取退回云端缓存，五个指标会被全部过滤掉，看板就永远是空的。现在只要读到了真实数值就计入，实时值优先、缓存值兜底。\n- 看板接入云端历史：进入首页时向云端补一次最近 24 小时的温度、湿度、功率、水质、体重时序，按 2 分钟一桶并进本地记录，第一次打开就有曲线，不用再等自己攒点。取不到的指标照实提示「暂无云端历史」，不插值。\n- 卡片读数超过 30 分钟没更新时，标题右边会标出读数时刻（如 `14:22`）并把数字转灰，避免把几小时前的历史值当成当前值。\n- 托盘右键菜单精简：小爱音箱（上一首 / 下一首）移到第一位，其后依次是监控九宫格、重新启动、检测更新、设置、退出；「显示主界面」一项去掉，改成左键单击图标直接亮出主界面。\n- 兼容更多湿度字段写法：单位 `percentage` 与标签「相对湿度」都能识别。",
+  "pub_date": "2026-12-08T07:00:49.993Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.1/mijia-desktop-v1.3.1-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTlLSWp2WHhCc3k5VS9vTjZIbmNzU1BkbzlVUzZiREJwdlNkOEpIS2UvSDBiUG1GMVJsZEs3YlRsQ0pLVHF4L01aTjJBYnJ1bG40ajVTU25tN0t4eGdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzEwOTYxCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjEKN0lXdm1QcmtwY21nbTRzVkZHU09HQlUrUXA4Um1QbkNrYjloeTR4b3BDcUpzdjJENE1LT21UbVR4cTVpbUFwUzRZQm5qM2VjT0V5eTFOZmd6UzNzQ0E9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.2/mijia-desktop-v1.3.2-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTFNQk9BazA5MTNPbVl4UjlVY1dWOUZYTmltR2JoOXh1R01aN3NKb0RJVnpNU3MyMFdWNytReEpRdFE5YzBOb09DbFNaS3lybUQ4djB0SkZPWnFiTmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzEzMjQyCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjItd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjIKSlBucGtQZmZ4V2IxaDZiK0dLK3dKeUpiSllJUCtXTGY0TDRxVUdGZTRkYm5JQXJKY0ZXQnpHTm5QNXpWeDhWakZ2eGJuZDkxUTR2Z0NoTjhCY2JEQ3c9PQo="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.1/mijia-desktop-v1.3.1-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdS9SYmNhRnFJbFZyN2I0QjV3SWNRUTNzV20zMmpPaXRNd2o3SVMxVjJQMFh6SEJPNlpzM2RwRjh0UmdWM1NiUVNZVmRJTXBzMFdNZ2JKcHFROTBOZlFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzEwOTYyCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjEKTlQvcFlpNFEyUEVYUU9iME9RM1J5S1ByNXpmQ1o2N0E0a2VmRytCMHlLcUFuTGRWRENZZHFFcmNFL3RickZXL0tyVkdEeEJwRzdqZ21NalJIdGJnRFE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.2/mijia-desktop-v1.3.2-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTljc3Q2QWxoT2hNQXY5TXg0QkdXNEYzTGJ1VWVkdVN6anlSVkxNZnNUdDJtS09teUhEbEo1ak9vVkJhTENRREUwK01aNlpGd1d4Y2VxRkR4S0dNTmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzEzMjQyCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjItd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjIKZCsyc1JWMUNuTEU0cmh3TUI1dkFKeG5kTW9MbzArM1NqU2pLWHl4clIvVlp4SkZKa0hmTkZURUlVV0Z3SmZvUXFvWkt4aGNvZFlLYkl2cXk1K2VNRGc9PQo="
     }
   }
 }

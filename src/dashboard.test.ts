@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,clearPoints,collectMetrics,latestValue,loadPoints,metricSeries,overviewCounts} from './dashboard';
+import {appendPoint,clearPoints,collectMetrics,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -19,7 +19,7 @@ function field(label:string,unit:string,value:number,extra:Partial<{live:boolean
 }
 const status=(fields:ReturnType<typeof field>[])=>({did:'d',text:'',revision:0,readStartedAt:0,fields} as unknown as HomeCardStatus);
 
-it('aggregates only live readings with a recognised unit',()=>{
+it('aggregates readings even when the live read fell back to the cloud cache',()=>{
  const metrics=collectMetrics([
   status([field('温度','celsius',27.3),field('湿度','',89,{percentage:true}),field('功率','watt',12.3)]),
   status([field('温度','celsius',26.1),field('功率','watt',7.7),field('电量','percentage',50,{live:false})]),
@@ -29,6 +29,10 @@ it('aggregates only live readings with a recognised unit',()=>{
  expect(metrics.power).toBe(20);
  expect(metrics.tds).toBeUndefined();
  expect(metrics.weight).toBeUndefined();
+});
+it('accepts cached fields that are not marked live',()=>{
+ const metrics=collectMetrics([status([field('相对湿度','',45,{percentage:true,live:false})])]);
+ expect(metrics.humidity).toBe(45);
 });
 it('keeps water quality and weight separate from percentages',()=>{
  const metrics=collectMetrics([status([field('水质','ppm',9),field('体重','kg',60.4)])]);
@@ -61,6 +65,35 @@ it('drops samples older than the retention window',()=>{
  const now=Date.now();
  appendPoint('home',{at:now-8*24*60*60*1000,temperature:1},now-8*24*60*60*1000);
  expect(loadPoints('home')).toEqual([]);
+});
+it('merges cloud history into local two minute buckets',()=>{
+ const now=Math.floor(Date.now()/120_000)*120_000;
+ const secs=(ms:number)=>Math.floor(ms/1000);
+ const points=mergeHistory('home',{
+  fetchedAt:secs(now),
+  temperature:[{at:secs(now-240_000),value:20},{at:secs(now-240_000)+30,value:22}],
+  humidity:[{at:secs(now-120_000),value:50}],
+  power:[],tds:[],weight:[],warnings:[],
+ },now);
+ expect(points.map(point=>point.at)).toEqual([now-240_000,now-120_000]);
+ expect(points[0].temperature).toBe(21);
+ expect(points[1].humidity).toBe(50);
+ expect(latestValue(points,'temperature')).toBe(21);
+ expect(latestSample(points,'temperature')?.at).toBe(now-240_000);
+});
+it('keeps local samples and takes the heaviest weight per bucket',()=>{
+ const now=Math.floor(Date.now()/120_000)*120_000;
+ appendPoint('home',{at:now,temperature:30},now);
+ const secs=(ms:number)=>Math.floor(ms/1000);
+ const points=mergeHistory('home',{
+  fetchedAt:secs(now),
+  temperature:[],humidity:[],power:[],tds:[],
+  weight:[{at:secs(now),value:60.4},{at:secs(now)+40,value:61.2}],
+  warnings:[],
+ },now);
+ expect(points.length).toBe(1);
+ expect(points[0].temperature).toBe(30);
+ expect(points[0].weight).toBe(61.2);
 });
 it('reports the latest value and a bounded series',()=>{
  const points=[{at:1,temperature:20},{at:2,temperature:21},{at:3,power:3}];
