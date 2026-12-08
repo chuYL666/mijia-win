@@ -24,6 +24,7 @@ import {MonitorCatalogController} from './monitor-catalog';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {showUpdateAvailable} from './ui/app-update-available';
+import {showToast} from './ui/toast';
 import {isTauri,invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {adoptFullscreen} from './desktop-fullscreen';
@@ -559,10 +560,12 @@ export class App {
   // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
+  private routerRetryAt=new Map<string,number>();
   private routerCardTimer?:ReturnType<typeof setInterval>;
   // 数据看板：本地每 5 分钟采样一次，只存当前家庭，保留 7 天。
   private dashboardPoints:DashboardPoint[]=[];
   private dashboardTimer?:ReturnType<typeof setInterval>;
+  private dashboardSampledAt=0;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -615,12 +618,13 @@ export class App {
     this.updateCheckTimer=setInterval(()=>{void this.runUpdateCheck();},6*60*60*1000);
   }
 
-  private async runUpdateCheck():Promise<void>{
+  private async runUpdateCheck(manual=false):Promise<void>{
     if(this.disposed)return;
     try{
       const status=await api.checkAppUpdate();
       this.application.acceptUpdate(status,this.settingsOpen);
       if(status.state==='available'||status.state==='ready')await showUpdateAvailable(status);
+      else if(manual)showToast(document.body,status.state==='current'?`已是最新版本 v${status.currentVersion}`:(status.message||'暂时无法检查更新，请稍后重试。'),status.state==='current');
     }catch{/* 网络或服务异常时静默返回，设置页仍可手动检查 */}
   }
 
@@ -649,6 +653,7 @@ export class App {
         listen<{homeId:string;did:string;intent:HomeCardIntent;revision:number;origin?:string}>('desktop-card-intent',event=>{const v=event.payload;if(v.homeId===this.snapshot?.homeId&&this.widgetRevisions.accept(v.homeId,v.did,v.revision)){this.acceptForeignCardIntent(v.did,v.intent,v.origin);this.widgetIntents.set(v.did,v.intent);this.homeCardChanged();}}),
         listen<{homeId:string;did:string;revision:number;result:import('./types').HomeCardResult|null}>('desktop-card-result',event=>{const v=event.payload;if(v.homeId===this.snapshot?.homeId&&this.widgetRevisions.accept(v.homeId,v.did,v.revision)){this.widgetIntents.delete(v.did);this.acceptDesktopCard(v.did,v.result?.card,v.result?.status);this.homeCardChanged();}}),
         listen('application-settings-changed',()=>{void this.application.load();}),
+        listen('app-update-check',()=>{void this.runUpdateCheck(true);}),
         listenResourceState('main',state=>this.acceptResourceState(state)),
         listen<import('./application-settings').AppUpdateStatus>('desktop-update-state',event=>{this.application.acceptUpdate(event.payload,this.settingsOpen);}),
       ]);
@@ -974,7 +979,7 @@ export class App {
     if(userChoice&&session?.loggedIn)this.pendingHomeChoice={session,homeId};
     else if(this.pendingHomeChoice?.session!==session||this.pendingHomeChoice?.homeId!==homeId)this.pendingHomeChoice=undefined;
     if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
-    this.widgetIntents.clear();this.speakerCards.clear();this.speakerFailures.clear();this.routerCards.clear();this.routerFailures.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
+    this.widgetIntents.clear();this.speakerCards.clear();this.speakerFailures.clear();this.routerCards.clear();this.routerFailures.clear();this.routerRetryAt.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
     this.resetLocalView(); this.homeContentLoading = true; this.homeScrollTop=0;
     this.homeError = undefined; this.roomId = '*'; this.clearPanel(); this.render();
     try {
@@ -1518,16 +1523,33 @@ export class App {
     const metrics=collectMetrics(this.homeCards?.statuses);
     if(Object.values(metrics).every(value=>value===undefined))return;
     this.dashboardPoints=appendPoint(home,{at:Date.now(),...metrics});
+    this.dashboardSampledAt=Date.now();
+    this.patchDashboard();
   }
+  /** 只替换看板这一块，不整页重绘：首页卡片、滚动位置、输入框都不动。 */
+  private patchDashboard():void{
+    if(this.drag.active||this.sceneDrag.active||this.arrangement)return;
+    const current=this.root.querySelector('.dashboard');
+    if(!current)return;
+    const next=this.dashboardView();
+    if(next)current.replaceWith(next);
+  }
+  /** 卡片读数随时在变，30 秒采一次保证切回首页看到的就是当前值；
+   *  同桶内读数不变时 appendPoint 直接返回，不会反复写 localStorage。 */
   private startDashboardSampling():void{
     if(this.dashboardTimer)clearInterval(this.dashboardTimer);
     this.sampleDashboard();
-    this.dashboardTimer=setInterval(()=>this.sampleDashboard(),5*60*1000);
+    this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
+  }
+  /** 「立即刷新」：立刻采一次并只换看板节点。 */
+  private refreshDashboard():void{
+    this.sampleDashboard();
+    this.patchDashboard();
   }
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,counts:overviewCounts(snapshot.devices,this.monitorDevices().length)});
+    return dashboardSection({points:this.dashboardPoints,counts:overviewCounts(snapshot.devices,this.monitorDevices().length)},{onRefresh:()=>this.refreshDashboard()});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;
@@ -1550,22 +1572,30 @@ export class App {
     if(this.routerCardTimer)clearInterval(this.routerCardTimer);
     this.routerCardTimer=setInterval(()=>{void this.pollRouterCards();},6000);
   }
+  /** 每轮把该家庭所有在线路由器都拉一遍；单台失败只累计它自己的失败次数，
+   *  连续失败 3 次后暂停 5 分钟再试，不会因为早期一次失败就永久没有网速。 */
   private async pollRouterCards():Promise<void>{
     const snapshot=this.snapshot;
     if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
     if(document.visibilityState==='hidden')return;
-    const device=this.filteredDevices().find(entry=>entry.online&&!entry.sharedReadOnly&&routerPageEligible(entry)&&(this.routerFailures.get(entry.did)??0)<3);
-    if(!device)return;
-    try{
-      const rates=await this.transport.routerRates({homeId:snapshot.homeId,generation:snapshot.generation,did:device.did});
-      this.routerFailures.delete(device.did);
-      const previous=this.routerCards.get(device.did);
-      if(!previous||previous.down!==rates.downloadBps||previous.up!==rates.uploadBps){
-        this.routerCards.set(device.did,{at:Date.now(),down:rates.downloadBps,up:rates.uploadBps});
-        this.patchRouterRates();
+    const now=Date.now();
+    const devices=this.filteredDevices().filter(entry=>entry.online&&!entry.sharedReadOnly&&routerPageEligible(entry)&&
+      ((this.routerFailures.get(entry.did)??0)<3||now>(this.routerRetryAt.get(entry.did)??0)));
+    for(const device of devices){
+      if(this.disposed)return;
+      try{
+        const rates=await this.transport.routerRates({homeId:snapshot.homeId,generation:snapshot.generation,did:device.did});
+        this.routerFailures.delete(device.did);this.routerRetryAt.delete(device.did);
+        const previous=this.routerCards.get(device.did);
+        if(!previous||previous.down!==rates.downloadBps||previous.up!==rates.uploadBps){
+          this.routerCards.set(device.did,{at:Date.now(),down:rates.downloadBps,up:rates.uploadBps});
+          this.patchRouterRates();
+        }else this.patchRouterRates();
+      }catch{
+        const failures=(this.routerFailures.get(device.did)??0)+1;
+        this.routerFailures.set(device.did,failures);
+        if(failures>=3)this.routerRetryAt.set(device.did,Date.now()+5*60*1000);
       }
-    }catch{
-      this.routerFailures.set(device.did,(this.routerFailures.get(device.did)??0)+1);
     }
   }
   private monitorCardActive():boolean{
@@ -1667,6 +1697,9 @@ export class App {
   }
 
   private homeCardChanged(affected?:ReadonlySet<string>):void{
+    // 卡片读数刚变过，顺手补一次看板采样（10 秒节流）：启动时第一帧就能出数，
+    // 不用等到 30 秒定时器那一拍。
+    if(Date.now()-this.dashboardSampledAt>10_000)this.sampleDashboard();
     // Card-only broadcasts cannot change settings or account UI. In particular,
     // waking a widget must not replace an unsubmitted settings input.
     if(this.settingsOpen||this.accountOpen)return;

@@ -5,12 +5,14 @@ import type {Device,HomeCardStatus} from './types';
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number}
 export type DashboardMetric='temperature'|'humidity'|'power'|'tds'|'weight';
+const METRICS:readonly DashboardMetric[]=['temperature','humidity','power','tds','weight'];
 const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重'};
 const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg'};
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
-const BUCKET=5*60*1000;
+/** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。 */
+const BUCKET=2*60*1000;
 const RETENTION=7*24*60*60*1000;
-const MAX_POINTS=2600;
+const MAX_POINTS=5000;
 
 type Stored={[homeId:string]:DashboardPoint[]};
 
@@ -22,15 +24,27 @@ function writeStore(store:Stored):void{
 }
 function valid(value:unknown):value is number{return typeof value==='number'&&Number.isFinite(value);}
 
-/** 同一 5 分钟窗口只保留一次采样，刷新页面不会堆出重复点。 */
+/** 同一 2 分钟窗口只保留一次采样，刷新页面不会堆出重复点。 */
 export function appendPoint(homeId:string,point:DashboardPoint,now=Date.now()):DashboardPoint[]{
  if(!homeId)return [];
  const bucket=Math.floor(now/BUCKET)*BUCKET;
  const store=readStore();
  const points=(store[homeId]??[]).filter(entry=>valid(entry.at)&&now-entry.at<=RETENTION);
  const index=points.findIndex(entry=>entry.at===bucket);
- if(index>=0)points[index]={...points[index],...point,at:bucket};
- else points.push({...point,at:bucket});
+ if(index>=0){
+  const previous=points[index];
+  // 同一桶里只覆盖这次真读到的指标：某一路瞬时读失败不该把刚才的值抹掉。
+  const merged={...previous,at:bucket};
+  let changed=false;
+  for(const metric of METRICS){
+   const value=point[metric];
+   if(value===undefined||previous[metric]===value)continue;
+   merged[metric]=value;changed=true;
+  }
+  // 读数没变就别重写 localStorage（每 30 秒采样一次，写一次要序列化整段历史）。
+  if(!changed)return points;
+  points[index]=merged;
+ }else points.push({...point,at:bucket});
  points.sort((a,b)=>a.at-b.at);
  store[homeId]=points.slice(-MAX_POINTS);
  writeStore(store);
@@ -87,7 +101,8 @@ function sparkline(values:number[]):HTMLElement{
  const chart=element('div','dashboard-spark');
  if(values.length<2){
   chart.dataset.empty='true';
-  chart.append(element('span','dashboard-spark-hint','正在积累，攒到半小时后出曲线'));
+  // 一个点就已经存下了，差的只是「再来一个点」——按实际间隔提示，别吓人。
+  chart.append(element('span','dashboard-spark-hint',values.length?`再等 ${BUCKET/60000} 分钟出趋势`:'正在读取当前读数'));
   return chart;
  }
  const max=Math.max(...values),min=Math.min(...values),span=Math.max(max-min,0.0001);
@@ -113,14 +128,27 @@ function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
 }
 
 export interface DashboardModel{points:DashboardPoint[];counts:ReturnType<typeof overviewCounts>}
+export interface DashboardOptions{onRefresh?:()=>void}
 
-export function dashboardSection(model:DashboardModel):HTMLElement{
+function clock(at:number|undefined):string{
+ if(!at)return '';
+ const date=new Date(at),hours=String(date.getHours()).padStart(2,'0'),minutes=String(date.getMinutes()).padStart(2,'0');
+ return `${hours}:${minutes}`;
+}
+
+export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
- const head=element('div','dashboard-head',
-  element('h2','dashboard-title','数据看板'),
-  element('span','dashboard-note','每 5 分钟采样 · 保留 7 天'),
-  );
+ const last=model.points.at(-1)?.at;
+ const note=element('span','dashboard-note',`每 ${BUCKET/60000} 分钟采样 · 保留 7 天${last?` · 最近 ${clock(last)}`:''}`);
+ const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'),note);
+ if(options.onRefresh){
+  const refresh=element('button','dashboard-refresh','立即刷新');
+  refresh.type='button';
+  refresh.dataset.focusKey='dashboard-refresh';
+  refresh.addEventListener('click',()=>options.onRefresh!());
+  head.append(refresh);
+ }
  section.append(head);
  const counts=model.counts;
  const overview=element('div','dashboard-overview');
@@ -137,7 +165,7 @@ export function dashboardSection(model:DashboardModel):HTMLElement{
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');
- for(const metric of ['temperature','humidity','power','tds','weight'] as const)grid.append(metricCard(metric,model.points));
+ for(const metric of METRICS)grid.append(metricCard(metric,model.points));
  section.append(grid);
  return section;
 }

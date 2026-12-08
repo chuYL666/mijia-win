@@ -36,17 +36,26 @@ it('keeps water quality and weight separate from percentages',()=>{
  expect(metrics.weight).toBe(60.4);
  expect(metrics.humidity).toBeUndefined();
 });
-it('samples once per five minute bucket and keeps the newest values',()=>{
- // 对齐到 5 分钟桶边界，否则 base+30s 可能跨桶，用例会随运行时刻随机失败。
- const base=Math.floor(Date.now()/300_000)*300_000;
+it('samples once per two minute bucket and keeps the newest values',()=>{
+ // 对齐到桶边界，否则 base+1s 可能跨桶，用例会随运行时刻随机失败。
+ const base=Math.floor(Date.now()/120_000)*120_000;
  appendPoint('home',{at:base,temperature:20},base);
- appendPoint('home',{at:base+30_000,temperature:21,power:5},base+30_000);
+ appendPoint('home',{at:base+1_000,temperature:21,power:5},base+1_000);
  const points=loadPoints('home');
  expect(points.length).toBe(1);
  expect(points[0].temperature).toBe(21);
  expect(points[0].power).toBe(5);
- appendPoint('home',{at:base+300_000,temperature:22},base+300_000);
+ appendPoint('home',{at:base+120_000,temperature:22},base+120_000);
  expect(loadPoints('home').map(point=>point.temperature)).toEqual([21,22]);
+});
+it('keeps earlier readings in the bucket when the metric is missing this time',()=>{
+ const base=Math.floor(Date.now()/120_000)*120_000;
+ appendPoint('home',{at:base,temperature:20,humidity:50},base);
+ appendPoint('home',{at:base+1_000,temperature:21},base+1_000);
+ appendPoint('home',{at:base+2_000},base+2_000);
+ const [point]=loadPoints('home');
+ expect(point.temperature).toBe(21);
+ expect(point.humidity).toBe(50);
 });
 it('drops samples older than the retention window',()=>{
  const now=Date.now();

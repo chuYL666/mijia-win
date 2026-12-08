@@ -2,7 +2,14 @@
 .dashboard { display:flex; flex-direction:column; gap:10px; padding:0 2px 4px; }
 .dashboard-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 .dashboard-title { margin:0; font-size:15px; font-weight:600; color:var(--text,#171717); }
-.dashboard-note { font-size:12px; color:var(--text-secondary,#8c959c); }
+.dashboard-note { font-size:12px; color:var(--text-secondary,#8c959c); margin-right:auto; }
+.dashboard-refresh {
+  flex:none; padding:4px 10px; border-radius:999px; cursor:pointer;
+  font-size:12px; line-height:18px; color:var(--text-secondary,#8c959c);
+  background:transparent; border:1px solid var(--border,#e8e8e8);
+}
+.dashboard-refresh:hover { color:var(--text,#171717); border-color:var(--accent,#7aa7ff); }
+.dashboard-refresh:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
 .dashboard-overview { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
 .dashboard-chip {
   display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;

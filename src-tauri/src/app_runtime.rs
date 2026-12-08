@@ -215,11 +215,14 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let next = MenuItem::with_id(app, "speaker-next", "下一首", true, None::<&str>)?;
     let speaker = Submenu::with_items(app, "小爱音箱", true, &[&previous, &next])?;
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    // 托盘里直接查一次更新：不用先打开设置页。
+    let check = MenuItem::with_id(app, "check-update", "检测更新", true, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "重新启动", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
+    // 末三项固定顺序：检测更新 / 设置 / 退出（退出永远在最下面）。
     let menu = Menu::with_items(
         app,
-        &[&open, &monitor, &speaker, &settings, &restart, &exit],
+        &[&open, &monitor, &speaker, &restart, &check, &settings, &exit],
     )?;
     let mut builder = TrayIconBuilder::with_id("mijia-main")
         .tooltip("米家Desktop")
@@ -230,6 +233,12 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             match action {
                 "exit" => Runtime::quit(app),
                 "restart" => app.restart(),
+                // 检查更新由前端发起（它才知道要不要弹窗、要不要提示已是最新），
+                // 这里只负责把窗口亮出来并转达一次请求。
+                "check-update" => {
+                    Runtime::show(app, "open");
+                    let _ = tauri::Emitter::emit(app, "app-update-check", ());
+                }
                 "speaker-previous" | "speaker-next" => {
                     let app = app.clone();
                     let previous = action == "speaker-previous";
