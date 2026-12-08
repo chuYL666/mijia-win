@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {MonitorConnection,monitorEligible,monitorRetryDelay,type MonitorRow,type MonitorTransport} from './monitor';
 import {CAMERA_READ_BATCH} from './camera-types';
-import {monitorPresetGrid,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible} from './monitor-layout';
+import {monitorPresetChoices,monitorPresetGrid,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible} from './monitor-layout';
 import {projectPreferences,type LocalPreferences} from './local-preferences';
 import type {Device} from './types';
 const device=(model:string,category='camera'):Device=>({did:model,model,name:model,online:true,roomId:'r',roomName:'r',specType:`urn:miot-spec-v2:device:${category}:0000:fixture:1`});
@@ -13,6 +13,17 @@ describe('monitor layout and selection',()=>{
  it('offers the first capacity that covers each roster, capped at 36',()=>{
   expect(Array.from({length:20},(_,n)=>monitorPresetLimit(n))).toEqual([1,1,4,4,4,6,6,8,8,9,13,13,13,13,16,16,16,18,18,27]);
   expect(monitorPresetLimit(200)).toBe(36);
+ });
+ it('opens 9 / 18 / 27 / 36 routes in the menu no matter how small the wall is',()=>{
+  // 只求装得下时默认仍是紧凑档位，菜单上限才放开；九路（经典九宫格）始终可选。
+  expect(Array.from({length:13},(_,n)=>monitorPresetChoices(n)))
+    .toEqual([9,9,9,9,9,9,9,9,9,9,36,36,36]);
+  expect(monitorPresetChoices(2)).toBe(9);
+  expect(monitorPresetChoices(10)).toBe(36);
+  expect(monitorPresetChoices(16)).toBe(36);
+  expect(monitorPresetChoices(200)).toBe(36);
+  expect(monitorPresetLimit(12)).toBe(13);
+  expect(monitorPresetLimit(4)).toBe(4);
  });
  it.each([[1,1],[4,2],[6,3],[8,3],[9,3],[13,4],[16,4]] as const)('gives %i routes an equal %i-by-%i square grid',(preset,side)=>expect(monitorPresetGrid(preset)).toEqual({rows:side,columns:side}));
  it('lays the large walls out as wide rows instead of squares',()=>{

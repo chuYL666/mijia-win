@@ -2,7 +2,7 @@ import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './c
 import {api} from '../api';
 import {nativeFullscreen} from '../desktop-fullscreen';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
-import {monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
+import {monitorPresetChoices,monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
 import {button,element} from './dom';
 import {Tile} from './monitor-tile';
@@ -26,6 +26,8 @@ export class MonitorWall {
  private openedAt=0;private hygiene?:ReturnType<typeof setInterval>;
  private restartTimer?:ReturnType<typeof setTimeout>;private lastRestart=0;private restartCooldown=30000;private restarts=0;
  private page=0;private pageCount=0;
+ /** 用户明确要求的页码。刷新花名册时是从现有格子反推页码，但翻页必须尊重用户这一次的点击。 */
+ private pageRequest?:number;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
  private visibleKey?:string;private chosenDids?:Set<string>;private picker?:HTMLDialogElement;
  private deferredRoster=false;
@@ -82,11 +84,16 @@ export class MonitorWall {
   this.cellCounts=new Map(order.map(did=>[did,Math.max(1,cameraLensCount(byId.get(did)?.model??''))]));
   // A dual camera shows both lenses side by side, so it fills two cells of the split.
   const cells=order.reduce((total,did)=>total+(this.cellCounts.get(did)??1),0);
-  const maxPreset=monitorPresetLimit(cells),preset=this.preferredPreset&&this.preferredPreset<=maxPreset?this.preferredPreset:maxPreset;
+  // 默认按「刚好装下」的档位；超过九路时菜单放开到 36 路，让用户自己选更宽的分屏。
+  const fitPreset=monitorPresetLimit(cells),maxPreset=monitorPresetChoices(cells),
+        preset=this.preferredPreset&&this.preferredPreset<=maxPreset?this.preferredPreset:fitPreset;
   const pages=this.pagesFor(preset,order),pageCount=Math.max(1,pages.length);
   const anchor=this.tiles.keys().next().value;
   const anchorPage=anchor?pages.findIndex(page=>page.includes(anchor)):-1;
-  const page=Math.max(0,Math.min(anchorPage>=0?anchorPage:this.page,pageCount-1));
+  // 翻页请求优先；其余情况（花名册刷新）留在原来那批格子所在的页。
+  const requested=this.pageRequest;
+  const page=requested!==undefined?Math.max(0,Math.min(requested,pageCount-1))
+    :Math.max(0,Math.min(anchorPage>=0?anchorPage:this.page,pageCount-1));
   const visible=pages[page]??[];
   const devices=visible.map(did=>byId.get(did)!);
   const key=JSON.stringify([groupKey,devices.map(d=>[d.did,d.model,!!d.sharedReadOnly,scope?.memberHomes?.[d.did]])]);
@@ -98,6 +105,7 @@ export class MonitorWall {
    this.deferredRoster=true;return;
   }
   this.deferredRoster=false;
+  this.pageRequest=undefined;
   if(maxPreset!==this.maxPreset||order.length===0)this.closeSplitMenu(true);
   this.order=order;this.maxPreset=maxPreset;this.preset=preset;this.pageCount=pageCount;this.page=page;
   this.enabled=true;document.body.classList.add('monitor-mode');this.empty.hidden=devices.length>0;
@@ -160,7 +168,7 @@ export class MonitorWall {
  private chooseSplit(preset:MonitorPreset):void{
   if(!this.splitMenu||this.paused||preset>this.maxPreset||this.splitBlocked(preset))return;
   const {returnTo}=this.splitMenu;this.closeSplitMenu();
-  this.preferredPreset=preset;writeMonitorPreset(this.presetKey,preset);this.page=0;this.refreshSelection();
+  this.preferredPreset=preset;writeMonitorPreset(this.presetKey,preset);this.page=0;this.pageRequest=0;this.refreshSelection();
   (returnTo.isConnected?returnTo:this.root).focus({preventScroll:true});
  }
  private updateSplitMenu():void{
@@ -208,7 +216,7 @@ export class MonitorWall {
    title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
    this.chosenDids=new Set(chosen);
    writeMonitorVisible(this.visibleKey,[...chosen]);
-   this.page=0;this.refreshSelection();
+   this.page=0;this.pageRequest=0;this.refreshSelection();
   };
   title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
   for(const device of devices){
@@ -239,7 +247,7 @@ export class MonitorWall {
   const plan=this.selection;
   if(!plan||this.paused||this.fullscreenTile||this.pageBusy()||page<0||page>=this.pageCount||page===this.page)return;
   const focus=this.root.contains(document.activeElement);
-  this.page=page;this.refreshSelection();
+  this.page=page;this.pageRequest=page;this.refreshSelection();
   if(focus)(this.pager.next.disabled?this.pager.previous:this.pager.next).focus({preventScroll:true});
  }
  private updatePagination():void{

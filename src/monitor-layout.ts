@@ -12,6 +12,15 @@ export function monitorPresetLimit(count:number):MonitorPreset {
  return monitorPresets.find(preset=>preset>=count)??36;
 }
 
+/**
+ * 分屏菜单里最多能选到哪一档。九路（经典九宫格）始终可选；超过九路再放开到 36 路，
+ * 让用户自己决定一屏铺多少格。只求一屏装得下时仍由 `monitorPresetLimit` 给默认值，
+ * 不会因为放开上限就把画面拆散。
+ */
+export function monitorPresetChoices(count:number):MonitorPreset {
+ return count>9?36:9;
+}
+
 export function monitorPresetGrid(preset:MonitorPreset):{columns:number;rows:number} {
  const fixed=explicitGrids[preset];
  if(fixed)return fixed;
