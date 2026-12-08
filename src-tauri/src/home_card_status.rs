@@ -861,7 +861,7 @@ mod tests {
         );
         plan.shortcut = None;
         plan.meter = Some((
-            property(9, "electric-power", "float", "watt", json!([0.0, 65535.0, 0.01])),
+            serde_json::from_value(property(9, "electric-power", "float", "watt", json!([0.0, 65535.0, 0.01]))).unwrap(),
             10.0,
         ));
         let on = describe(

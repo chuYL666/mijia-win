@@ -1,29 +1,29 @@
 {
-  "version": "1.2.0",
-  "commit": "38b45c74680161b3f340a75821142860bbdd5958",
+  "version": "1.3.0",
+  "commit": "8574490142fbf9a918fcf04a746a7ed3f51c23ff",
   "artifacts": [
     {
-      "file": "mijia-desktop-v1.2.0-windows-x64-portable.zip",
-      "bytes": 43172283,
-      "sha256": "9da84ce2ac4b4b9d23d615a4a019b9bdb7ed7043f3b02975ff66fc696d087e19",
+      "file": "mijia-desktop-v1.3.0-windows-x64-portable.zip",
+      "bytes": 43181828,
+      "sha256": "f745fe9dc923b51435c89ed3c7a5357576e9be5bb55cf2674b4f4c13a7a2c880",
       "platform": "windows-x64"
     },
     {
-      "file": "mijia-desktop-v1.2.0-windows-x64-portable.zip.sig",
+      "file": "mijia-desktop-v1.3.0-windows-x64-portable.zip.sig",
       "bytes": 460,
-      "sha256": "634ae1ce4cfb9d6fe512b68350a9a1cf0470e024f0e44d2e54543de6425e37b6",
+      "sha256": "a669d0318917c4e04440694cc3f581a38722f1e3b6e60bd474d2e1b775704b8c",
       "platform": "windows-x64"
     },
     {
-      "file": "mijia-desktop-v1.2.0-windows-x64-setup.exe",
-      "bytes": 38639085,
-      "sha256": "a31e9cd3cb260769adcc182d70b51718a1afdab1eeae3c760b2685e8487b41e6",
+      "file": "mijia-desktop-v1.3.0-windows-x64-setup.exe",
+      "bytes": 38643619,
+      "sha256": "d5df26c06e6435fdfcff418991197245f8ab30c51b0e6eb00a2cb2584c4d00e4",
       "platform": "windows-x64"
     },
     {
-      "file": "mijia-desktop-v1.2.0-windows-x64-setup.exe.sig",
+      "file": "mijia-desktop-v1.3.0-windows-x64-setup.exe.sig",
       "bytes": 456,
-      "sha256": "406c7f868a3442a10f61f5a081fe63c1961a5b349f958b065b47199313a19e85",
+      "sha256": "07d65c9ec93db09eea292ffc3da95314203667c2845085e6c2e603f4789b2898",
       "platform": "windows-x64"
     }
   ]

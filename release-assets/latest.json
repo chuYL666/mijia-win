@@ -1,15 +1,15 @@
 {
-  "version": "1.2.0",
-  "notes": "1.2.0 — 2026-12-08\n\n- 小爱音箱页显示正在播放的内容：封面、歌名、歌手，播放时还有进度条与「已播 / 总长」时间（每 5 秒刷新）。曲目信息只来自云端确认的详情，取不到就不显示，不会留上一首的残影。\n- 播放状态用颜色区分：播放中为绿色、已暂停为琥珀色、未在播放/读取中为灰色，音箱页状态胶囊与首页卡片副标题同一套颜色。\n- 首页音箱卡片直接显示「正在播放 · 歌名」或「已暂停 · 歌名」，并带同色状态点；停在首页时每 20 秒刷新一次，打开设备页、设置页或窗口隐藏时自动跳过。\n- 音箱曲目接口放开到全部 `xiaomi.wifispeaker.*` 型号（原来只放行 3 个已验证型号）；取不到详情的型号（如蓝牙音箱）连续失败三次后停止轮询，不影响其他功能。\n- 路由器网速改成常显并实时刷新：首页每 6 秒单独读一次网关的 `device_list`（只一个接口，不再拉全量状态）更新「下载 / 上传」；读数不变才跳过重绘，读取失败保留上一次数值，不会突然变回房间名。之前只有打开过路由器页才会显示，所以经常消失。",
-  "pub_date": "2026-12-08T04:20:18.303Z",
+  "version": "1.3.0",
+  "notes": "1.3.0 — 2026-12-08\n\n- 首页新增「数据看板」：顶部是概览（在线设备 / 灯光 / 空调 / 监控），下面是温度、湿度、功率、水质、体重五张卡片，各带最近 24 次采样的柱状趋势；每 5 分钟采样一次，本地保留 7 天，刷新页面不会堆重复点。数据只来自当时真实读到的带单位读数，缺项显示「--」并提示正在积累，不做插值和猜测。\n- 托盘右键菜单扩充：显示主界面、监控大屏、小爱音箱（上一首 / 下一首）、设置、重新启动、退出。音箱控制不依赖主窗口是否打开，直接在后台下发上一首/下一首。\n- 打开软件就自动检查更新：进界面后立刻查一次（原来要等 5 秒），有新版本直接弹窗，写清当前版本、新版本号和更新内容，可当场点「立即更新」下载并重启安装，也可以点「稍后」。下载中显示实时进度与速度，失败会写明原因并允许重试；每 6 小时后台复查一次，同一版本只弹一次，不再反复打扰。\n- 已经下载好待安装的更新（例如上次下完没重启）同样会弹窗，按钮直接是「重启并安装」。\n- 修复小爱音箱「明明在放歌却显示未在播放」：曲目信息的字段名各型号并不统一（`song_name`/`singer_name`/`cover_url`、`name`/`artist`、以及塞在 JSON 字符串里的嵌套 detail），之前只认 `title`/`artist`/`cover` 三个名字，认不到就被判成没有曲目。现在会把多种别名与嵌套结构一并展开再取值。\n- 音箱页标题不再写死「未在播放」：正在播放但云端没给出曲名时显示「正在播放」，已暂停显示「已暂停」，只有真的空闲才写「未在播放」。",
+  "pub_date": "2026-12-08T05:27:23.568Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.2.0/mijia-desktop-v1.2.0-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTFxblBIVVppOVM0ZkVMTndTUTFONHdndVJRTmQxbi8rVzgwZm9ISWM3SGRVQ0lOa3hCc0ZlNVA3d2lOaXlvSHpGZitkMHNiMWN2dHM0Z0poZEdUMEE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAzNjE3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4yLjAtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjAKU1VkSkx2Vlk3TisrSGFJSEpDeWo1N1BOSTRtbTlVaS8zRWl0eHRsTVJkN0p5L09VWW0xZlk4S0tGN1lXbnBFUjNrR3pQQlF2endzdVJFK1YxQUlNQVE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.0/mijia-desktop-v1.3.0-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTNaZ0xEK1Z3SzVVUjJEbi9qdUdMa21YSTVEYjRKL0xoUXlWbmNsTFdGYUpDQnRDaXJxdGRCNExkTnpHNEZDNnVFRERBZkpIb2R3N2NqT0FrYnpoRXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzA3NjM5CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjAtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjAKSG1MUGt5bFZJRE5rRHA4VXRHNHdsS203ZW5xeUpVb0hUckpmWlJPVmc2TUgrYWxiWE9heFFzbWQyODdldU5GUlJ1N3BFclFQWmxTc3lWNmNWRGRoRFE9PQo="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.2.0/mijia-desktop-v1.2.0-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTBCV0c5TC9zQ2RSY3RqMTFGS0lBdzBlYklCL25zSXNHa1JBTnYzMFNFZ0EwL0Y3M3M2WCs2UnJPNGNWNEJHWGZjYkNBdTIybUQ3ZmliV3NHdWU3dFFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAzNjE3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4yLjAtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4yLjAKVG0rZ3lUVW8xcDVDd0l6WXM0bUgraVpZTXZvRkY4b2k3aWlRSXV6ek9xdDR4akVDaDVPMHB0UG10Wisrc2MyU3Z6aXNPeldvUndFS3RpaG5RVVJzRFE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.0/mijia-desktop-v1.3.0-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdThZV0Vtb0ZmbUhjdkJlcWJTL0hScGpVYlhBS1JZNGJEVGpscmtKb0ZVWEJLd3FVaUdzREt1TDZ2TXpSKzF1RloraUMvSm5yWWtYd2o3cldkTGVkREE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzA3NjM5CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjAtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjAKak5NSzh1Rlk0SzJZb0pqb1R4eHdrdU1LaUZMZTQxVkM0bXB3MHBBSGNCUmFhbG1UeHBYZkFoOWVGNlUrTFYvTllPNE1kNXpoRVBPTUtZUHNUeGc5QXc9PQo="
     }
   }
 }

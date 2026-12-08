@@ -79,12 +79,14 @@ function nowPlayingPanel(report:Parameters<typeof speakerPlayback>[0]):HTMLEleme
  const playback=speakerPlayback(report);
  const title=report?.title?.trim()||report?.artist?.trim();
  if(playback==='unknown'&&!title)return;
+ // 正在播放但云端没给曲目名时说明状态，不能写「未在播放」。
+ const heading=title??(playback==='playing'?'正在播放':playback==='paused'?'已暂停':'未在播放');
  const cover=report?.cover;
  const art=element('div','speaker-now-cover');
  if(cover){const image=new Image();image.src=cover;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';art.append(image);}
  else art.append(officialIcon('music'));
  const text=element('div','speaker-now-text',
-   element('p','speaker-now-title',title??'未在播放'),
+   element('p','speaker-now-title',heading),
    report?.title?.trim()&&report?.artist?.trim()?element('p','speaker-now-artist',report.artist.trim()):undefined);
  const state=element('span','speaker-now-state',speakerStatusLabel(playback));
  state.dataset.playback=playback;

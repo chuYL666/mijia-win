@@ -19,8 +19,11 @@ function remember(version:string):void{
 /** 新版本弹窗：有签名包就直接更新，没有就打开本仓库的下载页。 */
 export async function showUpdateAvailable(status:AppUpdateStatus,options:{manual?:boolean}={}):Promise<void>{
  if(!isTauri()||open)return;
+ // 刚更新完的「已更新到 X」弹窗还在时不要叠一层，否则两个遮罩互相挡住。
+ if(document.querySelector('.app-update-backdrop'))return;
  const version=status.latestVersion;
- if(status.state!=='available'||!version||version===status.currentVersion)return;
+ if(status.state!=='available'&&status.state!=='ready')return;
+ if(!version||version===status.currentVersion)return;
  if(!options.manual&&prompted(version))return;
  open=true;
  remember(version);
@@ -50,11 +53,10 @@ export async function showUpdateAvailable(status:AppUpdateStatus,options:{manual
  const close=()=>{for(const stop of unlisteners)try{stop();}catch{/* 已释放 */}unlisteners.length=0;overlay.remove();open=false;if(root)root.inert=wasInert;if(previous instanceof HTMLElement&&previous.isConnected)previous.focus({preventScroll:true});};
  const later=button('稍后','app-update-result-button',close);
  let primary:HTMLButtonElement;
- if(status.canDownload){
-  primary=button('立即更新','app-update-result-button app-update-result-primary',()=>{
+ const install=()=>{
    if(primary.disabled)return;
-   primary.disabled=true;primary.textContent='正在下载更新…';
-   transfer.hidden=false;transfer.textContent='正在连接更新源…';
+   primary.disabled=true;primary.textContent=status.canInstall?'正在安装…':'正在下载更新…';
+   transfer.hidden=false;transfer.textContent=status.canInstall?'准备安装，安装完成会自动重启…':'正在连接更新源…';
    void listen<AppUpdateStatus>('desktop-update-state',event=>{
     const next=event.payload;
     if(next.state==='downloading'){
@@ -63,16 +65,20 @@ export async function showUpdateAvailable(status:AppUpdateStatus,options:{manual
     }else if(next.state==='ready'||next.state==='installing'){
      transfer.textContent='下载完成，正在安装并重启…';
     }else if(next.state==='error'){
-     transfer.hidden=true;primary.disabled=false;primary.textContent='立即更新';
+     transfer.hidden=true;primary.disabled=false;primary.textContent=status.canInstall?'重启并安装':'立即更新';
      error.textContent=next.message||'更新未能完成，请稍后在设置中重试。';error.hidden=false;
     }
    }).then(stop=>{if(overlay.isConnected)unlisteners.push(stop);else stop();}).catch(()=>{});
    void api.startAppUpdate().catch((reason:unknown)=>{
-    primary.disabled=false;primary.textContent='立即更新';transfer.hidden=true;
+    primary.disabled=false;primary.textContent=status.canInstall?'重启并安装':'立即更新';transfer.hidden=true;
     error.textContent=typeof reason==='object'&&reason!==null&&'message'in reason?String((reason as {message:unknown}).message):'更新未能开始，请稍后在设置中重试。';
     error.hidden=false;
    });
-  });
+ };
+ if(status.canInstall){
+  primary=button('重启并安装','app-update-result-button app-update-result-primary',install);
+ }else if(status.canDownload){
+  primary=button('立即更新','app-update-result-button app-update-result-primary',install);
  }else{
   primary=button('前往下载','app-update-result-button app-update-result-primary',()=>{
    if(!status.downloadUrl)return;

@@ -65,6 +65,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,overviewCounts,type DashboardPoint} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -559,6 +560,9 @@ export class App {
   private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
   private routerFailures=new Map<string,number>();
   private routerCardTimer?:ReturnType<typeof setInterval>;
+  // 数据看板：本地每 5 分钟采样一次，只存当前家庭，保留 7 天。
+  private dashboardPoints:DashboardPoint[]=[];
+  private dashboardTimer?:ReturnType<typeof setInterval>;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -602,11 +606,12 @@ export class App {
     outlet: device => this.renderOutletPage(device),
   };
 
-  /** 启动后自动检查一次（5 秒后），之后每 6 小时复查；失败保持静默，不打断使用。 */
+  /** 进入软件立即检查一次，之后每 6 小时复查；失败保持静默，不打断使用。 */
   private scheduleUpdateCheck():void{
     if(this.updateCheckBoot)clearTimeout(this.updateCheckBoot);
     if(this.updateCheckTimer)clearInterval(this.updateCheckTimer);
-    this.updateCheckBoot=setTimeout(()=>{void this.runUpdateCheck();},5000);
+    // 0 延迟：窗口首帧已经渲染完，检查与界面刷新并行，不占用启动等待。
+    this.updateCheckBoot=setTimeout(()=>{void this.runUpdateCheck();},0);
     this.updateCheckTimer=setInterval(()=>{void this.runUpdateCheck();},6*60*60*1000);
   }
 
@@ -615,7 +620,7 @@ export class App {
     try{
       const status=await api.checkAppUpdate();
       this.application.acceptUpdate(status,this.settingsOpen);
-      if(status.state==='available')await showUpdateAvailable(status);
+      if(status.state==='available'||status.state==='ready')await showUpdateAvailable(status);
     }catch{/* 网络或服务异常时静默返回，设置页仍可手动检查 */}
   }
 
@@ -626,7 +631,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -656,6 +661,7 @@ export class App {
       this.scheduleUpdateCheck();
       this.startSpeakerCardPolling();
       this.startRouterCardPolling();
+      this.startDashboardSampling();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
     }
@@ -977,6 +983,7 @@ export class App {
       if (snapshot.homeId !== homeId) throw new Error('家庭返回数据不匹配，请重新选择家庭。');
       if(this.pendingHomeChoice?.session===session&&this.pendingHomeChoice.homeId===homeId){rememberHome(session,homeId);this.pendingHomeChoice=undefined;}
       this.snapshot = snapshot;
+      this.dashboardPoints = loadPoints(snapshot.homeId);
       this.scenes.connect(snapshot);
       // Only inventory, task membership and local layout gate the first paint.
       // Batched shortcut states update the mounted cards independently.
@@ -1231,6 +1238,7 @@ export class App {
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
     if(this.snapshot&&this.preferences.view&&!this.homeContentLoading)content.append(this.renderSceneShortcuts());
+    if(this.roomId!=='@scenes'&&this.snapshot&&!this.homeContentLoading){const board=this.dashboardView();if(board)content.append(board);}
     if (this.sessionNotice) {
       const box = notice({ tone: 'error', title: '登录已失效', message: this.sessionNotice.message }); box.append(button('重新登录', 'button button-small button-secondary', () => { void this.logout(); })); content.append(box);
     }
@@ -1503,6 +1511,23 @@ export class App {
     // RouterState 自己每 10 秒续一次；这里只在还没有报告时起个头，避免每次
     // 渲染都再打一次网关。
     if(this.router.report?.did!==device.did)void this.router.load(context);
+  }
+  private sampleDashboard():void{
+    const home=this.snapshot?.homeId;
+    if(!home)return;
+    const metrics=collectMetrics(this.homeCards?.statuses);
+    if(Object.values(metrics).every(value=>value===undefined))return;
+    this.dashboardPoints=appendPoint(home,{at:Date.now(),...metrics});
+  }
+  private startDashboardSampling():void{
+    if(this.dashboardTimer)clearInterval(this.dashboardTimer);
+    this.sampleDashboard();
+    this.dashboardTimer=setInterval(()=>this.sampleDashboard(),5*60*1000);
+  }
+  private dashboardView():HTMLElement|undefined{
+    const snapshot=this.snapshot;
+    if(!snapshot||!snapshot.devices.length)return;
+    return dashboardSection({points:this.dashboardPoints,counts:overviewCounts(snapshot.devices,this.monitorDevices().length)});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;

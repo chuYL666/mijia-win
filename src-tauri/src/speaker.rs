@@ -74,6 +74,43 @@ fn text(value: &Value) -> Option<String> {
         .filter(|s| !s.is_empty() && s.chars().count() <= 512)
         .map(str::to_owned)
 }
+const TITLE_KEYS: &[&str] = &[
+    "title",
+    "song_name",
+    "songName",
+    "music_name",
+    "musicName",
+    "media_name",
+    "mediaName",
+    "name",
+    "song",
+];
+const ARTIST_KEYS: &[&str] = &[
+    "artist",
+    "singer",
+    "artist_name",
+    "artistName",
+    "singer_name",
+    "singerName",
+];
+const COVER_KEYS: &[&str] = &["cover", "cover_url", "coverUrl", "img", "image", "album_pic"];
+/// 曲目字段可能出现在 detail 本身，也可能在更内层的几个容器里。
+fn track_text(detail: &Value, keys: &[&str]) -> Option<String> {
+    let containers = std::iter::once(detail).chain(
+        ["play_song_detail", "media", "song", "song_detail", "detail"]
+            .iter()
+            .filter_map(|key| detail.get(*key))
+            .filter(|value| value.is_object()),
+    );
+    for container in containers {
+        for key in keys {
+            if let Some(value) = text(&container[*key]) {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
 pub fn parse(device: &Device, value: &Value) -> Result<Player> {
     let envelope = decode(value)?;
     if envelope["code"] != 0 {
@@ -91,16 +128,29 @@ pub fn parse(device: &Device, value: &Value) -> Result<Player> {
         ));
     }
     let info = decode(&envelope["info"])?;
-    let status = info["status"]
-        .as_u64()
-        .filter(|v| *v <= 2)
-        .ok_or_else(AppError::protocol)? as u8;
-    let detail = &info["play_song_detail"];
+    // 少数固件把 status 发成字符串（"1"），这里一并接受，只认 0/1/2，
+    // 其余取值仍按协议错误处理：未知状态不能当成空闲。
+    let status = match &info["status"] {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+    .filter(|v| *v <= 2)
+    .ok_or_else(AppError::protocol)? as u8;
+    // 不同固件的曲目字段名不一致，且 detail 有时是再包一层的 JSON 字符串；
+    // 这里统一展开，只取真正读到的字段，缺字段仍返回 None。
+    let raw_detail = &info["play_song_detail"];
+    let decoded_detail = decode(raw_detail).unwrap_or(Value::Null);
+    let detail = if decoded_detail.is_object() {
+        &decoded_detail
+    } else {
+        raw_detail
+    };
     let has_song = status != 0
-        && (text(&detail["title"]).is_some()
+        && (track_text(detail, TITLE_KEYS).is_some()
             || text(&detail["audio_id"]).is_some()
             || text(&detail["global_id"]).is_some());
-    let cover = text(&detail["cover"]).filter(|s| {
+    let cover = track_text(detail, COVER_KEYS).filter(|s| {
         reqwest::Url::parse(s).ok().is_some_and(|u| {
             u.scheme() == "https" && u.username().is_empty() && u.password().is_none()
         })
@@ -112,8 +162,8 @@ pub fn parse(device: &Device, value: &Value) -> Result<Player> {
         fetched_at: epoch_secs(),
         status: Some(status),
         has_song,
-        title: has_song.then(|| text(&detail["title"])).flatten(),
-        artist: has_song.then(|| text(&detail["artist"])).flatten(),
+        title: has_song.then(|| track_text(detail, TITLE_KEYS)).flatten(),
+        artist: has_song.then(|| track_text(detail, ARTIST_KEYS)).flatten(),
         cover: has_song.then_some(cover).flatten(),
         position: nonnegative(&detail["position"]),
         duration: nonnegative(&detail["duration"]),
@@ -182,6 +232,31 @@ mod tests {
         serde_json::from_value(json!({"did":"fixture","model":"xiaomi.wifispeaker.l05c","name":"音箱","online":true,"roomId":"r","roomName":"房间"})).unwrap()
     }
     #[test]
+    fn alternative_track_keys_fill_the_same_fields() {
+        let p = parse(
+            &device(),
+            &json!({"code":0,"info":{"status":1,"play_song_detail":{
+                "song_name":"晴天","singer_name":"周杰伦",
+                "cover_url":"https://example.org/a.png","position":5000,"duration":120000}}}),
+        )
+        .unwrap();
+        assert_eq!(p.title.as_deref(), Some("晴天"));
+        assert_eq!(p.artist.as_deref(), Some("周杰伦"));
+        assert_eq!(p.cover.as_deref(), Some("https://example.org/a.png"));
+        assert!(p.has_song);
+    }
+    #[test]
+    fn nested_json_string_detail_is_decoded() {
+        let inner = json!({"title":"稻香","artist":"周杰伦"}).to_string();
+        let p = parse(
+            &device(),
+            &json!({"code":0,"info":json!({"status":1,"play_song_detail":inner}).to_string()}),
+        )
+        .unwrap();
+        assert_eq!(p.title.as_deref(), Some("稻香"));
+        assert_eq!(p.artist.as_deref(), Some("周杰伦"));
+    }
+    #[test]
     fn every_xiaomi_speaker_is_eligible_and_other_models_are_rejected() {
         let mut device = device();
         for model in [
@@ -244,6 +319,19 @@ mod tests {
         let p=parse(&device(),&json!({"code":0,"info":{"status":0,"play_song_detail":{"title":"old","cover":"https://user:secret@example.org/a.png"}}})).unwrap();
         assert!(!p.has_song);
         assert!(p.title.is_none() && p.cover.is_none())
+    }
+    #[test]
+    fn string_status_from_older_firmware_is_accepted() {
+        let p = parse(
+            &device(),
+            &json!({"code":0,"info":{"status":"1","play_song_detail":{"title":"七里香","artist":"周杰伦"}}}),
+        )
+        .unwrap();
+        assert_eq!(p.status, Some(1));
+        assert!(p.has_song);
+        assert_eq!(p.title.as_deref(), Some("七里香"));
+        assert!(parse(&device(), &json!({"code":0,"info":{"status":"9"}})).is_err());
+        assert!(parse(&device(), &json!({"code":0,"info":{"status":"playing"}})).is_err());
     }
     #[test]
     fn failures_and_unknown_status_are_not_idle() {

@@ -1578,6 +1578,34 @@ impl AppState {
             .ok_or_else(|| AppError::invalid("设备不属于当前家庭。"))?;
         Ok((inner.cloud.clone().unwrap(), device))
     }
+    /// 托盘菜单的音箱上一首/下一首：不经过界面线程，直接在当前家庭里挑
+    /// 第一台在线且可写的音箱。没有音箱时静默失败，不弹窗打扰。
+    pub async fn tray_speaker_step(&self, previous: bool) -> Result<()> {
+        let (home, generation, did) = {
+            let inner = self.inner.lock().await;
+            if inner.cloud.is_none() {
+                return Err(AppError::auth());
+            }
+            let home = inner.selected.clone().ok_or_else(AppError::auth)?;
+            let device = inner
+                .devices
+                .iter()
+                .find(|d| {
+                    d.online
+                        && !d.shared_read_only
+                        && d.split_route.is_none()
+                        && d.model.starts_with("xiaomi.wifispeaker.")
+                })
+                .ok_or_else(|| AppError::new("unavailable", "当前家庭没有可用的音箱。", false))?;
+            (home, inner.generation, device.did.clone())
+        };
+        let change = if previous {
+            crate::speaker::Change::Previous
+        } else {
+            crate::speaker::Change::Next
+        };
+        self.change_speaker(home, generation, did, change).await
+    }
     pub async fn speaker_player(
         &self,
         home_id: String,
