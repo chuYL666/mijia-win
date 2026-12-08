@@ -1,5 +1,6 @@
 import './ui/dashboard.css';
 import {element} from './ui/dom';
+import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
@@ -366,7 +367,37 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
 }
 
 export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater}
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void}
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string}
+
+/** 看板上可开关的四张统计卡片。 */
+export type DashboardCard='temperature'|'humidity'|'energy'|'water';
+export const dashboardCardList:readonly {id:DashboardCard;label:string}[]=[
+ {id:'temperature',label:'温度'},
+ {id:'humidity',label:'湿度'},
+ {id:'energy',label:'用电统计'},
+ {id:'water',label:'用水统计'},
+];
+
+export function dashboardCardsKey(account:string|undefined,homeId:string|undefined):string|undefined {
+ if(account)return `mijia.dashboard-cards.v1:${JSON.stringify([account,homeId??''])}`;
+}
+
+/** `undefined` 表示用户还没关过任何卡片，四张全显示。 */
+export function readDashboardCards(key:string|undefined):DashboardCard[]|undefined {
+ if(!key)return;
+ try{
+  const raw=localStorage.getItem(key);
+  if(raw===null)return;
+  const value=JSON.parse(raw);
+  if(!Array.isArray(value))return;
+  return value.filter((item):item is DashboardCard=>dashboardCardList.some(card=>card.id===item));
+ }catch{/* 坏数据就当没设置过，全部显示。 */}
+}
+
+export function writeDashboardCards(key:string|undefined,cards:readonly DashboardCard[]):void {
+ if(key)try{localStorage.setItem(key,JSON.stringify([...cards]));}catch{/* 存不下也不影响这次显示。 */}
+}
+
 
 let sheet:HTMLElement|undefined;
 /** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
@@ -435,6 +466,52 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  const last=model.points.at(-1)?.at;
  const note=element('span','dashboard-note',`每 ${BUCKET/60000} 分钟采样 · 保留 7 天${last?` · 最近 ${clock(last)}`:''}`);
  const head=element('div','dashboard-head',element('h2','dashboard-title','数据看板'),note);
+ const cardsKey=dashboardCardsKey(options.account,options.homeId);
+ const visibleCards=new Set<DashboardCard>(readDashboardCards(cardsKey)??dashboardCardList.map(card=>card.id));
+ const cardsButton=element('button','dashboard-cards','卡片');
+ cardsButton.type='button';
+ cardsButton.dataset.focusKey='dashboard-cards';
+ cardsButton.setAttribute('aria-haspopup','true');
+ cardsButton.setAttribute('aria-expanded','false');
+ head.append(cardsButton);
+ let cardsMenu:HTMLElement|undefined,closeCardsMenu=()=>{};
+ const cardsMenuClosed=()=>{if(!cardsMenu)return;const node=cardsMenu;cardsMenu=undefined;closeCardsMenu();closeCardsMenu=()=>{};node.remove();cardsButton.setAttribute('aria-expanded','false');cardsButton.classList.remove('is-open');};
+ cardsButton.addEventListener('click',()=>{
+  if(cardsMenu){cardsMenuClosed();return;}
+  const menu=element('div','dashboard-cards-menu');
+  menu.setAttribute('role','menu');
+  menu.setAttribute('aria-label','显示的卡片');
+  for(const card of dashboardCardList){
+   const item=element('button','dashboard-cards-item');
+   item.type='button';
+   item.setAttribute('role','menuitemcheckbox');
+   const tick=element('span','dashboard-cards-tick');
+   tick.setAttribute('aria-hidden','true');
+   item.append(tick,element('span','dashboard-cards-label',card.label));
+   const sync=()=>{
+    const on=visibleCards.has(card.id);
+    item.setAttribute('aria-checked',String(on));
+    item.classList.toggle('is-checked',on);
+    tick.textContent=on?'✓':'';
+   };
+   sync();
+   item.addEventListener('click',()=>{
+    if(visibleCards.has(card.id))visibleCards.delete(card.id);
+    else visibleCards.add(card.id);
+    writeDashboardCards(cardsKey,dashboardCardList.map(entry=>entry.id).filter(id=>visibleCards.has(id)));
+    sync();
+    drawCards();
+   });
+   menu.append(item);
+  }
+  menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cardsMenuClosed();cardsButton.focus({preventScroll:true});}});
+  head.append(menu);
+  cardsMenu=menu;
+  cardsButton.setAttribute('aria-expanded','true');
+  cardsButton.classList.add('is-open');
+  closeCardsMenu=dismissOutsideMenu(cardsButton,menu,cardsMenuClosed);
+  menu.querySelector<HTMLButtonElement>('.dashboard-cards-item')?.focus({preventScroll:true});
+ });
  if(options.onRefresh){
   const refresh=element('button','dashboard-refresh','立即刷新');
   refresh.type='button';
@@ -471,11 +548,19 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');
- for(const key of ['temperature','humidity','energy'] as const){
-  if(key==='energy'){grid.append(energyCard(model.energy,options.onOpenDevice));continue;}
-  grid.append(metricCard(key,model.points));
- }
- grid.append(waterCard(model.water,options.onOpenDevice));
- section.append(grid);
+ const cardsEmpty=element('p','dashboard-cards-empty','四张统计卡片都收起来了。点右上角「卡片」可以重新打开。');
+ const drawCards=()=>{
+  grid.replaceChildren();
+  for(const card of dashboardCardList){
+   if(!visibleCards.has(card.id))continue;
+   if(card.id==='energy')grid.append(energyCard(model.energy,options.onOpenDevice));
+   else if(card.id==='water')grid.append(waterCard(model.water,options.onOpenDevice));
+   else grid.append(metricCard(card.id,model.points));
+  }
+  grid.hidden=!grid.childElementCount;
+  cardsEmpty.hidden=!!grid.childElementCount;
+ };
+ drawCards();
+ section.append(grid,cardsEmpty);
  return section;
 }

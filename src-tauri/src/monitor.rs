@@ -19,11 +19,11 @@ use std::{
 use std::{net::Ipv4Addr, time::Instant};
 use tokio::sync::{Notify, OnceCell, OwnedSemaphorePermit, Semaphore};
 
-const MAX_PAGE_CAMERAS: usize = 16;
+const MAX_PAGE_CAMERAS: usize = 24;
 /// Connect slots are acquired in sequence before a stream can start. Without a
 /// deadline a single stalled neighbour starves every camera queued behind it,
 /// which looks like a tile that spins forever until the wall is reopened.
-const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
 fn queue_busy() -> AppError {
     AppError::new("videoQueueTimeout", "视频连接排队超时，请重试。", true)
@@ -402,7 +402,13 @@ impl Registry {
     pub async fn create_members(&self, cloud:Arc<Cloud>, members:Vec<(Home,Device)>, generation:u64, aggregate:bool)->Result<String> {
         let home=members.first().map(|(home,_)|home.clone()).ok_or_else(||AppError::invalid("请至少选择一台摄像头。"))?;
         let devices=&members;
-        if devices.len() > MAX_PAGE_CAMERAS || devices.iter().any(|(_,d)| !eligible(d)) {
+        if devices.len() > MAX_PAGE_CAMERAS {
+            // 一屏解码进程池只有 16 个，超出会整组失败并把整面墙卡在转圈上。
+            return Err(AppError::invalid(
+                "一屏最多同时显示 24 路摄像头，更多请翻页查看。",
+            ));
+        }
+        if devices.iter().any(|(_,d)| !eligible(d)) {
             return Err(AppError::invalid("请至少选择一台普通摄像头。"));
         }
         let mut entries = BTreeMap::new();
@@ -455,7 +461,7 @@ impl Registry {
             alive: Arc::new(AtomicBool::new(true)),
             aggregate,
             entries: Mutex::new(entries),
-            slots: Arc::new(Semaphore::new(4)),
+            slots: Arc::new(Semaphore::new(6)),
             cloud_slots: Arc::new(Semaphore::new(2)),
             // Recovery streams used to run one at a time; with many cameras a
             // single slow reconnect serialised every other tile behind it.

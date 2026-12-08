@@ -2,7 +2,7 @@ import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './c
 import {api} from '../api';
 import {nativeFullscreen,setNativeFullscreen} from '../desktop-fullscreen';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
-import {monitorPresetChoices,monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
+import {monitorPageLimit,monitorPresetChoices,monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
 import {button,element} from './dom';
 import {Tile} from './monitor-tile';
@@ -129,10 +129,13 @@ export class MonitorWall {
  }
  private resumeRoster():void{if(this.deferredRoster&&!this.paused&&!this.pageBusy())this.refreshSelection();}
  private pagesFor(preset:MonitorPreset,order:readonly string[]=this.order):string[][]{
+  // 单页最多 16 路：再多后端会整组拒绝（"视频连接排队超时"/直接报错），
+  // 表现就是所有格子一直转圈。所以档位只决定"想要多大格子"，实际按 16 切页。
+  const capacity=Math.min(preset,monitorPageLimit);
   const pages:string[][]=[];let current:string[]=[],used=0;
   for(const did of order){
    const need=this.cellCounts.get(did)??1;
-   if(current.length&&used+need>preset){pages.push(current);current=[];used=0;}
+   if(current.length&&used+need>capacity){pages.push(current);current=[];used=0;}
    current.push(did);used+=need;
   }
   if(current.length)pages.push(current);

@@ -64,13 +64,14 @@ export function monitorGridView():HTMLDivElement {return element('div','monitor-
 
 export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:MonitorPreset,usedCells:number):void {
  const {columns,rows}=monitorPresetGrid(preset);
- const bounds=wall.getBoundingClientRect(),horizontalGap=columns-1,verticalGap=rows-1;
- const tileWidth=Math.max(0,Math.min((bounds.width-horizontalGap)/columns,(bounds.height-verticalGap)/rows*16/9));
- const tileHeight=tileWidth*9/16;
- grid.style.width=`${tileWidth*columns+horizontalGap}px`;
- grid.style.height=`${tileHeight*rows+verticalGap}px`;
- grid.style.gridTemplateColumns=`repeat(${columns},${tileWidth}px)`;
- grid.style.gridTemplateRows=`repeat(${rows},${tileHeight}px)`;
+ // 分屏从屏幕左上角按格排：网格铺满整面墙，不再按 16:9 算完再居中（居中会在上下留大黑边）。
+ // 档位的格子比例本来就贴近 16:9（4/9/16/36 是正方阵，20 是 5×4、24 是 6×4），
+ // 所以铺满时每个画面上下只差十几像素，看不出缝；画面自己 contain，不裁切。
+ grid.style.inset='0';
+ grid.style.width='100%';
+ grid.style.height='100%';
+ grid.style.gridTemplateColumns=`repeat(${columns},minmax(0,1fr))`;
+ grid.style.gridTemplateRows=`repeat(${rows},minmax(0,1fr))`;
  wall.dataset.columns=String(columns);wall.dataset.rows=String(rows);
  const required=Math.max(0,columns*rows-usedCells),blanks=grid.querySelectorAll('.monitor-blank');
  for(const blank of [...blanks].slice(required))blank.remove();

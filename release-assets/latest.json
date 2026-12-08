@@ -1,15 +1,15 @@
 {
-  "version": "1.3.13",
-  "notes": "1.3.13 — 2026-12-08\r\n\r\n- 分屏只保留 **4 / 9 / 16 / 18 / 27 / 36** 六档：1 路、6 路、8 路、13 路这类不好排的档位去掉，菜单更短，一屏就能看全。\r\n- 全屏状态下右键菜单新增「退出全屏」：以前整窗全屏或某一格铺满后，除了 Esc 之外没有明确退路，现在右键就能退；单格铺满先退回整面墙，再退一次回到窗口。\r\n- 顺带修好两处全屏相关的毛病：单格全屏时右键菜单弹不出来（菜单会被挂到全屏元素里，以前直接不响应）；全屏里点「选择摄像头」对话框看不见（现在会先退回窗口再打开）。",
-  "pub_date": "2026-12-08T15:17:12.880Z",
+  "version": "1.3.14",
+  "notes": "1.3.14 — 2026-12-08\n\n- 分屏档位改成 **4 / 9 / 16 / 20 / 24 / 36**：18 和 27 不是平方数，怎么排都是细长格子（6×3 每格 0.89:1、9×3 只有 0.59:1），画面又小又歪。18 换成 20（5×4）、27 换成 24（6×4）：格子接近 16:9，24 路还正好等于一屏解码上限，24 台摄像头一页铺满、不留空格。其余 4 / 9 / 16 / 36 不变。\n- 修好分屏不从左上角铺满、画面带黑边：以前网格按 16:9 算完还居中摆放，非正方阵时上下各留一大条黑边，格子里也按\"完整画面\"留边。现在网格铺满整面墙、从屏幕左上角开始按格排，画面按自身比例铺满每个格子（比例不一致时从两侧裁掉多余部分），整屏看不到黑边。\n- 修好 **20 台以上摄像头同时打开一直转圈**：以前分页按分屏档位切，20 台会一次性塞进一组交给后端，整组被拒绝，于是全屏卡在\"连接中\"。现在单页上限 24 路（解码进程池同步从 16 放宽到 24、进程组内存上限提到 3GB），20 台在 20 路（5×4）里一屏看完，更多再翻页。\n- 数据看板的四张卡片（温度 / 湿度 / 用电统计 / 用水统计）可以自己开关：点标题右侧「卡片」勾掉不想看的，设置按账号 + 家庭记住，下次打开还是你选的那几张。",
+  "pub_date": "2026-12-08T16:13:13.585Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.13/mijia-desktop-v1.3.13-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTdkNUNSWWtOYnFpRWo5UXQrUW52TWl0U25VTGF5ZFJ3N3RzN1J2dVhOSFBVUWovc3QyRUNmTFJJNHhSRThkRDFIRHhaY0ZreGFCRGx0Zk5ieGxicHdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQzMDI3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEzLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4xMwpCZ3ByeUVkRG5RUHBJOGI2QUpXOEdFWlVOV0xFRlJQOFZpdG55VWFkb2QvazhSV2xRNzR5ck9xUkkya0tNUi9JNjBPdDI1a3pOOUZYRFpvZ09yTVlCZz09Cg=="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.14/mijia-desktop-v1.3.14-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTJBRTZmL2FJSEYwYno4V0Q1Z3FWeHV3L1k0RkdLa01mdWpkRGVTZjhCd1hhem9QeUltS3R5NEc4dnZzZmluMHN4YlZZK1JQZlM1c1U2R1hoWENIRGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQ2Mzg2CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjE0LXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4xNApsLzJYcVFNMGNBQzRLRGdLZU9DNFpnMVNWd0pXNDNzSk0zQmpxS3VCcXJNTjZjNi9xazNERVBWL0Z6NG5EWmExZ0lpQ2h5L294M1NrakFOcUw0d2FDQT09Cg=="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.13/mijia-desktop-v1.3.13-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXppTnFKbUFLT3JPM0doK2drQ3VmWGR0S3ZtSXBCZnp2a2VjS1lhOWtXYmFqNmtyeCtEKysyN05KUFB2U2toYnJhb2NyNC9GV1ZzaGwzc0xVc04xZGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQzMDI4CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEzLXdpbmRvd3MteDY0LXBvcnRhYmxlLnppcAl2ZXJzaW9uOjEuMy4xMwpva1N5TCt1TVdhS2hDWFYyT1Z4Ym9BMlZaSlErWkpoRFRLcDhDRC9uQXpvbDk1TWRKV1E2Y2xvMldxL0RSUDc2MFU0NTBmNTF0cVhNeExQSHRqY0NEQT09Cg=="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.14/mijia-desktop-v1.3.14-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTFRbGZ0VE1zMFlwbzFJOFV6M2htWDh2WXhZdk1CRWZTNkNLT2FGU1dHeUVubFNlU3B3ZGdxbXZLS20zWG1oU1R5NHN3VkhVMzZBS3ZRbmJHMEFja2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQ2Mzg3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjE0LXdpbmRvd3MteDY0LXBvcnRhYmxlLnppcAl2ZXJzaW9uOjEuMy4xNApFa1ZyUVdFR2lObkZDNFZaR1A1SGRpK0FXYU1IYURLVFVvVUZVTXZvYm16b0M4TUN5NTBvYTArWlorbzZiTmJ0YVR6L29nMkhDazRFV1g2Z1JLY25BZz09Cg=="
     }
   }
 }

@@ -10,11 +10,14 @@ const deferred=<T>()=>{let resolve!:(v:T)=>void;return{promise:new Promise<T>(r=
 const context={homeId:'h',generation:1};
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 describe('monitor layout and selection',()=>{
- it('offers the first capacity that covers each roster, from 4 up to 36',()=>{
-  expect(Array.from({length:20},(_,n)=>monitorPresetLimit(n))).toEqual([4,4,4,4,4,9,9,9,9,9,16,16,16,16,16,16,16,18,18,27]);
-  expect(monitorPresetLimit(200)).toBe(36);
+ it('offers the first capacity that covers each roster, never above the 24-stream page limit',()=>{
+  expect(Array.from({length:21},(_,n)=>monitorPresetLimit(n))).toEqual([4,4,4,4,4,9,9,9,9,9,16,16,16,16,16,16,16,20,20,20,20]);
+  // 24 路是一屏上限（解码进程池）；20 台落在 20 路（5×4），21 台以上一律落在 24 路（6×4）。
+  expect(monitorPresetLimit(200)).toBe(24);
+  expect(monitorPresetLimit(25)).toBe(24);
+  expect(monitorPresetLimit(21)).toBe(24);
  });
- it('lists only 4 / 9 / 16 / 18 / 27 / 36 in the menu',()=>{
+ it('lists only 4 / 9 / 16 / 20 / 24 / 36 in the menu',()=>{
   // 菜单不再按摄像头数量裁剪；默认档位仍走 monitorPresetLimit（刚好装下）。
   expect(Array.from({length:13},(_,n)=>monitorPresetChoices(n))).toEqual(new Array(13).fill(36));
   expect(monitorPresetChoices(2)).toBe(36);
@@ -25,9 +28,9 @@ describe('monitor layout and selection',()=>{
   expect(monitorPresetLimit(5)).toBe(9);
  });
  it.each([[4,2],[9,3],[16,4]] as const)('gives %i routes an equal %i-by-%i square grid',(preset,side)=>expect(monitorPresetGrid(preset)).toEqual({rows:side,columns:side}));
- it('lays the large walls out as wide rows instead of squares',()=>{
-  expect(monitorPresetGrid(18)).toEqual({columns:6,rows:3});
-  expect(monitorPresetGrid(27)).toEqual({columns:9,rows:3});
+ it('keeps the wall shapes the user asked for: 20 is 5x4, 24 is 6x4',()=>{
+  expect(monitorPresetGrid(20)).toEqual({columns:5,rows:4});
+  expect(monitorPresetGrid(24)).toEqual({columns:6,rows:4});
   expect(monitorPresetGrid(36)).toEqual({columns:6,rows:6});
  });
  it('remembers which cameras the user chose to show',()=>{

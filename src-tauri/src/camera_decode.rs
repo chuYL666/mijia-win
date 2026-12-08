@@ -14,7 +14,7 @@ struct Frame{kind:u32,width:u32,height:u32,pts:f64,duration:f64,bytes:u32,rate:u
 
 const HD_PIXELS:u32=1920*1080;
 const UHD_PIXELS:u32=3840*2160;
-const MAX_WORKERS:usize=16;
+const MAX_WORKERS:usize=24;
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct Viewport{width:u32,height:u32}
@@ -93,7 +93,7 @@ mod decoder_job {
     const LIMITS: u32 = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
     const WORKER_MEMORY: usize = 512 * 1024 * 1024;
-    const TOTAL_MEMORY: usize = 1024 * 1024 * 1024;
+    const TOTAL_MEMORY: usize = 3 * 1024 * 1024 * 1024;
 
     pub(super) fn contain(child: &Child) -> Result<()> {
         static JOB: Mutex<Option<OwnedHandle>> = Mutex::new(None);

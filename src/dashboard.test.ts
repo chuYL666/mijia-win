@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,clearPoints,collectMetrics,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts} from './dashboard';
+import {appendPoint,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -110,4 +110,17 @@ it('counts only devices that actually exist',()=>{
   {did:'3',name:'插座',model:'cuco.plug.v3',specType:'urn:miot-spec-v2:device:outlet:0000A002:x:1',online:true},
  ] as unknown as Device[];
  expect(overviewCounts(devices,2)).toEqual({online:2,total:3,lights:1,airs:1,plugs:1,monitors:2});
+});
+it('remembers which dashboard cards the user turned off, per account and home',()=>{
+ stubStorage();
+ const key=dashboardCardsKey('u1','home-a');
+ expect(readDashboardCards(key)).toBeUndefined();
+ writeDashboardCards(key,['temperature','water']);
+ expect(readDashboardCards(key)).toEqual(['temperature','water']);
+ expect(readDashboardCards(dashboardCardsKey('u2','home-a'))).toBeUndefined();
+ // 坏数据 / 不认识的卡片名都要当没设置处理，否则看板会整块空掉。
+ localStorage.setItem(key!,'{"nope":1}');
+ expect(readDashboardCards(key)).toBeUndefined();
+ localStorage.setItem(key!,'["temperature","nope"]');
+ expect(readDashboardCards(key)).toEqual(['temperature']);
 });

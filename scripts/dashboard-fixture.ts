@@ -42,9 +42,14 @@ root.append(
         ],
       },
     },
-    { onRefresh: () => {} },
+    { account: 'fixture', homeId: 'home', onRefresh: () => {} },
   ),
 );
+
+// ?cards=1 时自动展开「卡片」开关菜单，方便截图确认样式。
+if (location.search.includes('cards=1')) {
+  setTimeout(() => document.querySelector<HTMLButtonElement>('.dashboard-cards')?.click(), 300);
+}
 
 // ?open=1 时自动展开用电与用水明细，方便截图确认字号。
 if (location.search.includes('open=1')) {
