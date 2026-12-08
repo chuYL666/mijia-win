@@ -105,7 +105,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-energy-toggle:hover { background:var(--surface-hover,#f5f7f9); color:var(--text,#171717); }
 .dashboard-energy-toggle:focus-visible { outline:2px solid var(--accent,#1f7ae0); outline-offset:-2px; }
 .dashboard-energy-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:12px; }
-.dashboard-energy-row-link { width:100%; border:0; background:transparent; font:inherit; text-align:left; cursor:pointer; padding:2px 4px; margin:0 -4px; border-radius:6px; }
+/* 这里不能用 `font:inherit`：简写会把上面 .dashboard-energy-row 的 12px 字号一起覆盖成父级大小，
+   折叠出来的设备行就会比「本月 xxx kWh」大一圈。只继承字体族与字重，字号保持 12px。 */
+.dashboard-energy-row-link { width:100%; border:0; background:transparent; font-family:inherit; font-weight:inherit; text-align:left; cursor:pointer; padding:2px 4px; margin:0 -4px; border-radius:6px; }
 .dashboard-energy-row-link:hover { background:var(--surface-hover,#f5f7f9); }
 .dashboard-energy-row-link:focus-visible { outline:2px solid var(--accent,#1f7ae0); outline-offset:-2px; }
 .dashboard-energy-name { color:var(--text-secondary,#8c959c); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

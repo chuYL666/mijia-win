@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {MonitorConnection,monitorEligible,monitorRetryDelay,type MonitorRow,type MonitorTransport} from './monitor';
 import {CAMERA_READ_BATCH} from './camera-types';
-import {monitorPresetGrid,monitorPresetKey,monitorPresetLimit,readMonitorPreset,writeMonitorPreset} from './monitor-layout';
+import {monitorPresetGrid,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible} from './monitor-layout';
 import {projectPreferences,type LocalPreferences} from './local-preferences';
 import type {Device} from './types';
 const device=(model:string,category='camera'):Device=>({did:model,model,name:model,online:true,roomId:'r',roomName:'r',specType:`urn:miot-spec-v2:device:${category}:0000:fixture:1`});
@@ -10,11 +10,26 @@ const deferred=<T>()=>{let resolve!:(v:T)=>void;return{promise:new Promise<T>(r=
 const context={homeId:'h',generation:1};
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 describe('monitor layout and selection',()=>{
- it('offers the first capacity that covers each roster, capped at 16',()=>{
-  expect(Array.from({length:18},(_,n)=>monitorPresetLimit(n))).toEqual([1,1,4,4,4,6,6,8,8,9,13,13,13,13,16,16,16,16]);
-  expect(monitorPresetLimit(200)).toBe(16);
+ it('offers the first capacity that covers each roster, capped at 36',()=>{
+  expect(Array.from({length:20},(_,n)=>monitorPresetLimit(n))).toEqual([1,1,4,4,4,6,6,8,8,9,13,13,13,13,16,16,16,18,18,27]);
+  expect(monitorPresetLimit(200)).toBe(36);
  });
  it.each([[1,1],[4,2],[6,3],[8,3],[9,3],[13,4],[16,4]] as const)('gives %i routes an equal %i-by-%i square grid',(preset,side)=>expect(monitorPresetGrid(preset)).toEqual({rows:side,columns:side}));
+ it('lays the large walls out as wide rows instead of squares',()=>{
+  expect(monitorPresetGrid(18)).toEqual({columns:6,rows:3});
+  expect(monitorPresetGrid(27)).toEqual({columns:9,rows:3});
+  expect(monitorPresetGrid(36)).toEqual({columns:6,rows:6});
+ });
+ it('remembers which cameras the user chose to show',()=>{
+  const saved=new Map<string,string>();
+  vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem:(key:string,value:string)=>saved.set(key,value)});
+  const key=monitorVisibleKey('a','home');
+  expect(readMonitorVisible(key)).toBeUndefined();
+  writeMonitorVisible(key,['x','y']);
+  expect(readMonitorVisible(key)).toEqual(['x','y']);
+  saved.set(key!,'{"bad":1}');
+  expect(readMonitorVisible(key)).toBeUndefined();
+ });
  it('remembers a preset independently for each account, home and aggregate view',()=>{
   const saved=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key),setItem:(key:string,value:string)=>saved.set(key,value)});
   const home=monitorPresetKey('a','home'),all=monitorPresetKey('a',null);

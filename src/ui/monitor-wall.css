@@ -56,3 +56,21 @@
 .monitor-home-menu{position:fixed;z-index:120;right:12px;top:44px;min-width:180px;max-height:min(360px,calc(100vh - 64px));overflow:auto}
 .monitor-home-menu .dropdown-item{min-height:36px;padding:6px 12px;border-radius:4px}
 .monitor-home-menu .dropdown-item:is(:hover,:focus-visible,.is-selected){background:#ffffff24}
+
+.monitor-split-pick{display:block;width:100%;margin-top:4px;padding:8px 10px;border:0;border-top:1px solid #3a3a3a;border-radius:4px;background:transparent;color:#50c0df;font-size:13px;text-align:left;cursor:pointer}
+.monitor-split-pick:hover,.monitor-split-pick:focus-visible{background:#ffffff24}
+.monitor-picker{position:fixed;z-index:130;inset:0;margin:auto;width:min(420px,calc(100vw - 40px));max-height:min(640px,calc(100vh - 60px));border:1px solid #4a4a4a;border-radius:14px;background:#171717f5;color:#fff;padding:0;display:flex;flex-direction:column;overflow:hidden}
+.monitor-picker:not([open]){display:none}
+.monitor-picker::backdrop{background:#000a}
+.monitor-picker-title{padding:14px 16px 10px;font-size:15px}
+.monitor-picker-list{flex:1;min-height:0;overflow:auto;padding:0 8px 8px;display:flex;flex-direction:column;gap:2px}
+.monitor-picker-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:7px;cursor:pointer}
+.monitor-picker-row:hover{background:#ffffff14}
+.monitor-picker-row input{flex:none;width:16px;height:16px;accent-color:#50c0df}
+.monitor-picker-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.monitor-picker-room{flex:none;color:#9aa0a8;font-size:12px}
+.monitor-picker-actions{display:flex;gap:8px;padding:10px 12px 14px;border-top:1px solid #2e2e2e}
+.monitor-picker-action{flex:1;min-height:34px;border:0;border-radius:7px;background:#ffffff1a;color:#fff;font-size:13px;cursor:pointer}
+.monitor-picker-action:hover{background:#ffffff2e}
+.monitor-picker-done{background:#50c0df;color:#101418;font-weight:600}
+.monitor-picker-done:hover{background:#6fd0e8}

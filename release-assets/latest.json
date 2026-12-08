@@ -1,15 +1,15 @@
 {
-  "version": "1.3.9",
-  "notes": "1.3.9 — 2026-12-08\r\n\r\n- 修好「云端暂无每日用水记录」：净水器真正的制水量在 `pure-water-output`（服务 `water-use-details`，单位 mL），名字里没有 consumption/flow，之前整台设备被判成「没有用水计量」，现在按「含 output/produce/purify 的累计量」识别，毫升、立方米都会换算成升。\r\n- 修好统计键：净水器云端统计必须用 `prop.<siid>.<piid>`，裸 `8.2` 一律返回 -8 错误，之前所以一条数据都拿不到。现在两种键都试，先带 `prop.` 前缀。\r\n- 统计行的 `value` 不管是 `\"[2470]\"`、`2470` 还是 `[2470]` 都能解析，不再只认字符串。\r\n- 用水设备列表不再因为「今天还没数据」就被丢弃：只要面板里有计量属性就会列出来，右上角正常显示「N 台设备」，最多统计 6 台；共享（只读）的净水器也纳入统计。\r\n- 实测：出租屋净水器今日 2.5 L / 本月 23.3 L，老家净水器今日 127.0 L / 本月 2076.0 L，与手机 App 的用水详情一致。",
-  "pub_date": "2026-12-08T12:14:13.587Z",
+  "version": "1.3.10",
+  "notes": "1.3.10 — 2026-12-08\r\n\r\n- 修正用水量单位：老家 1200G Pro（lx20）的 `pure-water-output` 在 spec 里没写单位（`unit` 为空、范围 0–10000），之前直接当成升，把毫升放大了 1000 倍，所以出现「一天一百多升」。现在这类属性固定按毫升换算，实测今日 4.4 L、本月 85.6 L，与制水时间 127 秒对得上。\r\n- 数据看板改成启动就自己拉一次用电/用水统计：以前首屏 snapshot 还没就绪，那次请求会直接返回，图表必须手动点「立即刷新」；现在进首页自动拉，失败 8 秒后自动再试两次，数据比看板 DOM 先到也会补一次重绘。\r\n- 监控九宫格支持 18/27/36 路：摄像头多于 9 台时在右键「分屏」里可选 6×3、9×3、6×6；右键菜单新增「选择摄像头」，勾选哪些摄像头参与显示，选择按账号+家庭记在本机，勾一下立即生效。",
+  "pub_date": "2026-12-08T13:57:48.170Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.9/mijia-desktop-v1.3.9-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTIxVXV2Q0w0OHlaTmdpZ2RUWG1TYjJUbTg2emxyakJlMk5ObjEveWpub3pTNCtJNHJRMytHakhsWXo1eWFjaFZ0aWQ0T1o2VEYwMWR2NHp1dStza0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzMyMDQ0CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjktd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjkKb3dQQklsbWh4alpjcEdCMmxrQVMxNkpXS2dEOHpOWEhxeGk1VjFtQzlscTdFc1ZwTENxK3R2ZmpYemlCQnprUkNDWGNXRmNZNzVyRjA2QzBwcG8rQ1E9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.10/mijia-desktop-v1.3.10-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXdRVWRBejZRS2dXVWtYYzJsVm1mNkt0K1c1ZmpaTU0wWmN1NTU0Yll1TmFENjdDSmd2WUR4c2VINnJZSHJRWXNMSjhUcE83YjhPWWovSmpqRzM3S3dZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzM4MjY3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEwLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4xMAp3c3hWcEZybUYwMEMvTTlrVlhXU0ZaWnRhdjBkS3c3ZVdvZStSZ0Evaytud2xKRlEwaFRHV3MxbDdOeXFOTWFiY3Rmdk9kdGVQVlgyeUVkeVhZck9DZz09Cg=="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.9/mijia-desktop-v1.3.9-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdS9KSFVVUEJudFEyT29iWkhBeElWSzN3QTVnRGlkamtJNEhIU0ovMEtreSsvblpFOUVPcVh3YTVaUGxVTE9NWDQzSlVSdzRRS3NQMjFLcFZUK3VhZ2drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzMyMDQ1CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjktd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjkKYzQvbG40R1JpUWYrWGlGUTFtdXZsK29taEdZdTBOOUNhTk0rNWRpMVpGemZ5SzBOc1k3Yms4ZGlXVis4K3k4eXZEc1EweVJpMHIvUEFXbDA2VjYyQ2c9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.10/mijia-desktop-v1.3.10-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTBIVys4allIYUdQRG4wbnkvMXlMam5nMGVoMy9TeUx5VE92R2lUTEFkSitIb1R6K1lNbCtyMWxYRERMdk5hNWxheXNNTkJUS0NOcUJPRWEzYlJyV1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzM4MjY3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEwLXdpbmRvd3MteDY0LXBvcnRhYmxlLnppcAl2ZXJzaW9uOjEuMy4xMAp6SVd3OEthMC9uK3JGeEJldzh2RFRpczZPSHRTOFVwb3M4WHBmWGhNVW5yRU1QSXF1dU4xVElIUW5VMTZGdTNVSGYyRHovemZFKzFWTVlXaW9EUFRCdz09Cg=="
     }
   }
 }

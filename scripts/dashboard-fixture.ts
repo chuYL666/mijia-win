@@ -12,7 +12,7 @@ const points: DashboardPoint[] = Array.from({ length: 24 }, (_, index) => {
   return { at, temperature: 22 + Math.sin(index / 3) * 1.6, humidity: 46 + Math.cos(index / 4) * 3 };
 });
 
-const waterDays = [2.7, 1.5, 1.5, 0, 5.9, 1.2, 1.8, 4.5, 3.7, 0.8, 0, 8.5, 1.5, 2.5];
+const waterDays = [16.4, 9.1, 10.0, 10.3, 22.0, 16.2, 16.0, 13.1, 26.6, 8.4, 8.6, 22.9, 6.4, 6.9];
 const energyDays = [0.4, 0.6, 0.5, 0.9, 0.7, 0.3, 0.5, 0.8, 0.6, 0.4, 0.5, 0.9, 0.7, 0.5];
 
 const root = document.getElementById('app')!;
@@ -33,12 +33,12 @@ root.append(
         ],
       },
       water: {
-        today: 129.5,
-        month: 2099.3,
+        today: 6.9,
+        month: 108.9,
         days: waterDays.map((value, index) => ({ at: now - (13 - index) * day, value })),
         devices: [
           { did: '1', name: '出租屋净水器 2 1200G', model: 'xiaomi.waterpuri.lx41', today: 2.5, month: 23.3 },
-          { did: '2', name: '老家净水器1200G Pro', model: 'xiaomi.waterpuri.lx20', today: 127.0, month: 2076.0 },
+          { did: '2', name: '老家净水器1200G Pro', model: 'xiaomi.waterpuri.lx20', today: 4.4, month: 85.6 },
         ],
       },
     },
@@ -46,11 +46,9 @@ root.append(
   ),
 );
 
-// ?open=1 时自动展开用水设备明细，方便截图确认。
+// ?open=1 时自动展开用电与用水明细，方便截图确认字号。
 if (location.search.includes('open=1')) {
   setTimeout(() => {
-    document
-      .querySelector<HTMLButtonElement>('[data-focus-key="dashboard-water-toggle"]')
-      ?.click();
+    for (const toggle of document.querySelectorAll<HTMLButtonElement>('.dashboard-energy-toggle')) toggle.click();
   }, 300);
 }

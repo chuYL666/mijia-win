@@ -572,6 +572,8 @@ export class App {
   /** 已经补过云端历史的家庭+世代，避免每次渲染都重拉。 */
   private dashboardHistoryFor?:string;
   private dashboardHistoryLoading=false;
+  private dashboardHistoryRetry?:ReturnType<typeof setTimeout>;
+  private dashboardHistoryRetries=0;
   private dashboardSampledAt=0;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
@@ -642,7 +644,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer,this.dashboardHistoryTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -1008,6 +1010,8 @@ export class App {
       if(this.preferences.view?.splitSwitches&&snapshot.devices.some(device=>device.controlServiceId!=null))await this.loadHomeCards();
       if(epoch!==this.homeEpoch||this.selectedHomeId!==homeId)return;
       this.homeContentLoading = false; this.homeBusy = false; this.render();
+      // 启动阶段 snapshot 还没就绪，采样与云端历史当时都会早退；首页一到就补上。
+      this.startDashboardSampling();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
       void this.refreshVisibleState();
@@ -1536,13 +1540,16 @@ export class App {
     this.dashboardSampledAt=Date.now();
     this.patchDashboard();
   }
-  /** 只替换看板这一块，不整页重绘：首页卡片、滚动位置、输入框都不动。 */
-  private patchDashboard():void{
-    if(this.drag.active||this.sceneDrag.active||this.arrangement)return;
+  /** 只替换看板这一块，不整页重绘：首页卡片、滚动位置、输入框都不动。
+   *  返回 false 表示看板还没挂到页面上，调用方可以补一次整页重绘。 */
+  private patchDashboard():boolean{
+    if(this.drag.active||this.sceneDrag.active||this.arrangement)return false;
     const current=this.root.querySelector('.dashboard');
-    if(!current)return;
+    if(!current)return false;
     const next=this.dashboardView();
-    if(next)current.replaceWith(next);
+    if(!next)return false;
+    current.replaceWith(next);
+    return true;
   }
   /** 卡片读数随时在变，30 秒采一次保证切回首页看到的就是当前值；
    *  同桶内读数不变时 appendPoint 直接返回，不会反复写 localStorage。 */
@@ -1553,7 +1560,8 @@ export class App {
     this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
     // 用电量是云端按天汇总的，隔 10 分钟重新取一次，今日合计才会跟着涨。
     this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},10*60*1000);
-    void this.loadDashboardHistory();
+    // 进首页就自己拉一次，不让用户先点「立即刷新」才看到用电/用水图表。
+    void this.loadDashboardHistory(true);
   }
   /** 本地采样只能攒「从今往后」的点，所以进首页时向云端补一次最近 24 小时，
    *  按 2 分钟桶并进本地存储，趋势图立刻就有曲线。`force` 用于「立即刷新」。 */
@@ -1581,10 +1589,17 @@ export class App {
         devices:history.waterDevices??[],
         days:(history.water??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
       };
-      this.patchDashboard();
+      this.dashboardHistoryRetries=0;
+      // 数据到得比看板 DOM 早（还在加载首页）时，补一次整页重绘，别让图表空着。
+      if(!this.patchDashboard()&&!this.drag.active&&!this.sceneDrag.active&&!this.arrangement)this.render();
     }catch{
       // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。
       if(this.dashboardHistoryFor===key)this.dashboardHistoryFor=undefined;
+      // 启动时云端偶发超时很常见：8 秒后自动补，最多两次，不用用户手点「立即刷新」。
+      if(!this.disposed&&this.dashboardHistoryRetries<2&&this.dashboardHistoryRetry===undefined){
+        this.dashboardHistoryRetries+=1;
+        this.dashboardHistoryRetry=setTimeout(()=>{this.dashboardHistoryRetry=undefined;void this.loadDashboardHistory(true);},8000);
+      }
     }finally{
       this.dashboardHistoryLoading=false;
     }

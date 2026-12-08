@@ -82,13 +82,19 @@ export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:Monitor
 }
 
 export function monitorSplitMenu(current:MonitorPreset,max:MonitorPreset,blocked:(preset:MonitorPreset)=>boolean,
- choose:(preset:MonitorPreset)=>void,dismiss:()=>void):HTMLElement {
+ choose:(preset:MonitorPreset)=>void,dismiss:()=>void,
+ pick?:{label:string;open:()=>void}):HTMLElement {
  const presets=monitorPresets.filter(value=>value<=max);
  const menu=dropdownMenu({label:'分屏',className:'monitor-split-menu',selection:true,
   items:presets.map(value=>({value:String(value),label:`${value} 路`,selected:value===current,disabled:blocked(value)})),
   choose:value=>{const preset=presets.find(p=>String(p)===value);if(preset!==undefined)choose(preset);},dismiss});
  const heading=element('div','monitor-split-heading','分屏');
  heading.setAttribute('aria-hidden','true');menu.prepend(heading);
+ if(pick){
+  const action=button(pick.label,'monitor-split-pick',()=>pick.open());
+  action.setAttribute('aria-label',pick.label);
+  menu.append(action);
+ }
  menu.addEventListener('focusin',event=>(event.target as HTMLElement).scrollIntoView({block:'nearest'}));
  return menu;
 }

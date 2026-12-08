@@ -2,9 +2,9 @@ import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './c
 import {api} from '../api';
 import {nativeFullscreen} from '../desktop-fullscreen';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
-import {monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,readMonitorPreset,writeMonitorPreset,type MonitorPreset} from '../monitor-layout';
+import {monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
-import {element} from './dom';
+import {button,element} from './dom';
 import {Tile} from './monitor-tile';
 import {dismissOnBackdrop,dismissOutsideMenu} from './dialog-dismiss';
 import './monitor-wall.css';
@@ -27,6 +27,7 @@ export class MonitorWall {
  private restartTimer?:ReturnType<typeof setTimeout>;private lastRestart=0;private restartCooldown=30000;private restarts=0;
  private page=0;private pageCount=0;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
+ private visibleKey?:string;private chosenDids?:Set<string>;private picker?:HTMLDialogElement;
  private deferredRoster=false;
  private fullscreenTile?:{tile:Tile;events:AbortController};
  private splitMenu?:{node:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
@@ -62,12 +63,19 @@ export class MonitorWall {
  }
  update(snapshot:HomeSnapshot,excluded:readonly string[],scope?:WallScope,account?:string):void {
   this.selection={snapshot,excluded,scope,account};
-  const excludedIds=new Set(excluded),byId=new Map(snapshot.devices.filter(d=>monitorEligible(d)&&!excludedIds.has(d.did)).map(device=>[device.did,device]));
+  const excludedIds=new Set(excluded);
+  const eligible=snapshot.devices.filter(d=>monitorEligible(d)&&!excludedIds.has(d.did));
+  // 勾选过就只显示勾选的那些；没勾过（没有存储）就是全部。
+  const chosen=this.chosenDids;
+  const byId=new Map((chosen?eligible.filter(d=>chosen.has(d.did)):eligible).map(device=>[device.did,device]));
   const homeId=scope?.allHomes?null:snapshot.homeId;
   const groupKey=JSON.stringify([account,homeId,snapshot.generation]),newGroup=groupKey!==this.groupKey;
   if(newGroup){
    this.closeSplitMenu();this.groupKey=groupKey;this.order=[];this.qualities.clear();this.page=0;
    this.presetKey=monitorPresetKey(account,homeId);this.preferredPreset=readMonitorPreset(this.presetKey);
+   this.visibleKey=monitorVisibleKey(account,homeId);
+   const stored=readMonitorVisible(this.visibleKey);
+   this.chosenDids=stored?new Set(stored):undefined;
   }
   const seen=new Set(this.order);
   const order=[...this.order.filter(did=>byId.has(did)),...[...byId.keys()].filter(did=>!seen.has(did))];
@@ -132,7 +140,9 @@ export class MonitorWall {
    document.fullscreenElement&&!document.fullscreenElement.contains(this.root))return;
   const returnTo=target.closest<HTMLElement>('.monitor-tile')??this.root;
   this.dismissPopup();
-  const node=monitorSplitMenu(this.preset,this.maxPreset,value=>this.splitBlocked(value),value=>this.chooseSplit(value),()=>this.closeSplitMenu(true));
+  const counts=this.pickCounts();
+  const node=monitorSplitMenu(this.preset,this.maxPreset,value=>this.splitBlocked(value),value=>this.chooseSplit(value),()=>this.closeSplitMenu(true),
+   {label:`选择摄像头（${counts.visible}/${counts.total}）`,open:()=>this.openCameraPicker()});
   this.root.append(node);
   this.splitMenu={node,returnTo,x,y,cleanup:dismissOutsideMenu(node,node,()=>this.closeSplitMenu())};
   this.positionSplitMenu();
@@ -156,7 +166,8 @@ export class MonitorWall {
  private updateSplitMenu():void{
   const node=this.splitMenu?.node;if(!node)return;
   for(const option of node.querySelectorAll<HTMLButtonElement>('button')){
-   const preset=monitorPresets.find(p=>String(p)===option.value)!;
+   const preset=monitorPresets.find(p=>String(p)===option.value);
+   if(preset===undefined)continue;
    if(option.getAttribute('aria-checked')!==String(preset===this.preset)){this.closeSplitMenu(true);return;}
    const disabled=this.splitBlocked(preset);
    if(disabled&&document.activeElement===option)node.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus({preventScroll:true});
@@ -168,6 +179,61 @@ export class MonitorWall {
   this.splitMenu=undefined;menu.cleanup();menu.node.remove();
   if(restoreFocus)(menu.returnTo.isConnected?menu.returnTo:this.root).focus({preventScroll:true});
   return true;
+ }
+ /** 分屏菜单里的「选择摄像头（已选/总数）」。 */
+ private pickCounts():{visible:number;total:number}{
+  const plan=this.selection;
+  if(!plan)return {visible:0,total:0};
+  const excluded=new Set(plan.excluded);
+  const total=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did)).length;
+  return {visible:this.order.length,total};
+ }
+ /** 勾选要显示哪几台摄像头；勾一下立即生效并记住，下次打开还是这份选择。 */
+ private openCameraPicker():void{
+  if(!this.enabled||this.paused||this.detail||this.detailOpening||this.fullscreenTile)return;
+  const plan=this.selection;if(!plan)return;
+  this.closeSplitMenu();
+  const excluded=new Set(plan.excluded);
+  const devices=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did));
+  if(!devices.length)return;
+  this.picker?.remove();
+  const chosen=new Set(this.chosenDids??devices.map(device=>device.did));
+  const dialog=document.createElement('dialog');
+  dialog.className='monitor-picker';
+  dialog.setAttribute('aria-label','选择要显示的摄像头');
+  const title=element('div','monitor-picker-title');
+  const list=element('div','monitor-picker-list');
+  const boxes=new Map<string,HTMLInputElement>();
+  const sync=()=>{
+   title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
+   this.chosenDids=new Set(chosen);
+   writeMonitorVisible(this.visibleKey,[...chosen]);
+   this.page=0;this.refreshSelection();
+  };
+  title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
+  for(const device of devices){
+   const box=document.createElement('input');
+   box.type='checkbox';
+   box.checked=chosen.has(device.did);
+   box.addEventListener('change',()=>{
+    if(box.checked)chosen.add(device.did);else chosen.delete(device.did);
+    sync();
+   });
+   boxes.set(device.did,box);
+   const name=element('span','monitor-picker-name',device.name);
+   const room=element('span','monitor-picker-room',device.roomName||'未分配房间');
+   list.append(element('label','monitor-picker-row',box,name,room));
+  }
+  const all=button('全选','monitor-picker-action',()=>{for(const device of devices)chosen.add(device.did);for(const box of boxes.values())box.checked=true;sync();});
+  const none=button('全不选','monitor-picker-action',()=>{chosen.clear();for(const box of boxes.values())box.checked=false;sync();});
+  const done=button('完成','monitor-picker-action monitor-picker-done',()=>dialog.close());
+  const actions=element('div','monitor-picker-actions',all,none,done);
+  dialog.append(title,list,actions);
+  dialog.addEventListener('close',()=>{dialog.remove();if(this.picker===dialog)this.picker=undefined;if(this.enabled)this.root.focus({preventScroll:true});});
+  dismissOnBackdrop(dialog,()=>dialog.close());
+  this.picker=dialog;
+  document.body.append(dialog);
+  dialog.showModal();
  }
  private showPage(page:number):void{
   const plan=this.selection;
@@ -373,6 +439,7 @@ export class MonitorWall {
  handleEscape():void {if(this.dismissPopup()||this.leaveTileFullscreen())return;if(document.fullscreenElement){void document.exitFullscreen().catch(this.error);}else if(this.detail){void this.closeDetail();}else this.exit();}
  close():void {
   this.closeSplitMenu();this.leaveTileFullscreen();this.deferredRoster=false;
+  this.picker?.remove();this.picker=undefined;
   if(this.layoutFrame!==undefined)cancelAnimationFrame(this.layoutFrame);this.layoutFrame=undefined;
   if(this.hygiene!==undefined)clearInterval(this.hygiene);this.hygiene=undefined;
   if(this.restartTimer!==undefined)clearTimeout(this.restartTimer);this.restartTimer=undefined;

@@ -166,7 +166,9 @@ fn score(metric: Metric, property: &Property) -> Option<u8> {
                 || name.contains("used")
                 || name.contains("total")
                 || produced;
-            let volume = matches_volume_unit(&unit);
+            // 无单位声明的 pure-water-output 也按毫升算，并排到最前面，
+            // 免得同设备的 `out-water-volume`（出水设置）抢走统计键。
+            let volume = matches_volume_unit(&unit) || (unit.is_empty() && pure_water_output(property));
             if water && total && volume {
                 Some(0)
             } else if water && total {
@@ -207,11 +209,24 @@ fn properties<'a>(metric: Metric, panel: &'a DevicePanel) -> Vec<&'a Property> {
     ranked.into_iter().map(|(_, property)| property).collect()
 }
 
+/// 净水器的 `pure-water-output` 在部分型号（如 lx20 / 1200G Pro）的 spec 里
+/// 根本没写单位（`unit` 为空、范围 0–10000），但它固定是毫升：
+/// 实测今日 4433 对应制水 127 秒，约 4.4 L，换算成升才和制水时间对得上。
+fn pure_water_output(property: &Property) -> bool {
+    let name = property.name.to_ascii_lowercase();
+    name.contains("pure-water")
+        || name.contains("water-output")
+        || name.contains("produced-water")
+}
+
 /// 用水量的单位换算到升。设备有的报毫升、有的报立方米，直接当升会差三个数量级。
 fn volume_scale(property: &Property) -> f64 {
-    match unit(property).as_str() {
+    let unit = unit(property);
+    match unit.as_str() {
         "ml" | "milliliter" | "millilitre" | "毫升" => 0.001,
         "m3" | "cubic-meter" | "立方米" => 1000.0,
+        // 没有单位声明的纯水产量：按 MIoT 规范仍是毫升。
+        _ if unit.is_empty() && pure_water_output(property) => 0.001,
         _ => 1.0,
     }
 }
