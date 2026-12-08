@@ -1575,7 +1575,12 @@ export class App {
         month:history.energyMonth,
         days:(history.energyDays??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
       };
-      this.dashboardWater={today:history.waterToday,month:history.waterMonth};
+      this.dashboardWater={
+        today:history.waterToday,
+        month:history.waterMonth,
+        devices:history.waterDevices??[],
+        days:(history.water??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
+      };
       this.patchDashboard();
     }catch{
       // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。

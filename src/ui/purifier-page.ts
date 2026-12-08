@@ -187,14 +187,25 @@ function waterHistorySection(load:()=>Promise<{today?:number|null;month?:number|
  section.append(element('h3','purifier-usage-title','用水统计'));
  const today=waterStat('今日用水'),month=waterStat('本月用水');
  section.append(element('div','purifier-usage-grid',today.node,month.node));
+ const note=element('p','purifier-usage-note','');
+ note.hidden=true;
+ section.append(note);
  void load()
   .then(report=>{
-   today.set(typeof report?.today==='number'?report.today:undefined);
-   month.set(typeof report?.month==='number'?report.month:undefined);
+   const hasToday=typeof report?.today==='number',hasMonth=typeof report?.month==='number';
+   today.set(hasToday?report!.today! : undefined);
+   month.set(hasMonth?report!.month! : undefined);
+   // 两个都没有就别只留两行「--」，说清楚是云端没记录。
+   if(!hasToday&&!hasMonth){
+    note.textContent='云端暂时没有这台设备的按天用水记录。';
+    note.hidden=false;
+   }
   })
   .catch(()=>{
    today.set(undefined);
    month.set(undefined);
+   note.textContent='用水统计读取失败，稍后再打开本页试试。';
+   note.hidden=false;
   });
  return section;
 }
@@ -245,8 +256,9 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
   }
   hero.append(wave);body.append(hero);
  if(filters.length)body.append(filterSection(filters,p.device.online));
+ // 今日 / 当月用水比「本次出水量」更常看，放在用水详情上面。
+ if(!p.softener&&p.waterUsage)body.append(waterHistorySection(p.waterUsage));
  const usageCard=usageSection(usage,p.device.online);
  if(usageCard)body.append(usageCard);
- if(!p.softener&&p.waterUsage)body.append(waterHistorySection(p.waterUsage));
  return stage;
 }

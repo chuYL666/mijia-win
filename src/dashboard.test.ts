@@ -43,11 +43,11 @@ it('samples once per two minute bucket and keeps the newest values',()=>{
  // 对齐到桶边界，否则 base+1s 可能跨桶，用例会随运行时刻随机失败。
  const base=Math.floor(Date.now()/120_000)*120_000;
  appendPoint('home',{at:base,temperature:20},base);
- appendPoint('home',{at:base+1_000,temperature:21,water:5},base+1_000);
+ appendPoint('home',{at:base+1_000,temperature:21,humidity:44},base+1_000);
  const points=loadPoints('home');
  expect(points.length).toBe(1);
  expect(points[0].temperature).toBe(21);
- expect(points[0].water).toBe(5);
+ expect(points[0].humidity).toBe(44);
  appendPoint('home',{at:base+120_000,temperature:22},base+120_000);
  expect(loadPoints('home').map(point=>point.temperature)).toEqual([21,22]);
 });
@@ -72,7 +72,7 @@ it('merges cloud history into local two minute buckets',()=>{
   fetchedAt:secs(now),
   temperature:[{at:secs(now-240_000),value:20},{at:secs(now-240_000)+30,value:22}],
   humidity:[{at:secs(now-120_000),value:50}],
-  water:[],energyToday:null,energyMonth:null,energyDays:[],energy:[],warnings:[],
+  water:[],waterDevices:[],energyToday:null,energyMonth:null,energyDays:[],energy:[],warnings:[],
  },now);
  expect(points.map(point=>point.at)).toEqual([now-240_000,now-120_000]);
  expect(points[0].temperature).toBe(21);
@@ -80,7 +80,7 @@ it('merges cloud history into local two minute buckets',()=>{
  expect(latestValue(points,'temperature')).toBe(21);
  expect(latestSample(points,'temperature')?.at).toBe(now-240_000);
 });
-it('keeps local samples and takes the largest water reading per bucket',()=>{
+it('keeps local samples and never merges daily water totals into minute buckets',()=>{
  const now=Math.floor(Date.now()/120_000)*120_000;
  appendPoint('home',{at:now,temperature:30},now);
  const secs=(ms:number)=>Math.floor(ms/1000);
@@ -88,12 +88,13 @@ it('keeps local samples and takes the largest water reading per bucket',()=>{
   fetchedAt:secs(now),
   temperature:[],humidity:[],
   water:[{at:secs(now),value:12.4},{at:secs(now)+40,value:13.2}],
+  waterDevices:[],
   energyToday:null,energyMonth:null,energyDays:[],energy:[],
   warnings:[],
  },now);
  expect(points.length).toBe(1);
  expect(points[0].temperature).toBe(30);
- expect(points[0].water).toBe(13.2);
+ expect(points[0].water).toBeUndefined();
 });
 it('reports the latest value and a bounded series',()=>{
  const points=[{at:1,temperature:20},{at:2,temperature:21},{at:3,power:3}];

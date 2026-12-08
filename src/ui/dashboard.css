@@ -89,8 +89,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 }
 .dashboard-spark[data-empty="true"] { align-items:center; }
 .dashboard-spark-hint { font-size:11px; color:var(--text-secondary,#8c959c); }
-/* 用电统计：比普通指标卡宽一格，放得下逐台分项。 */
-.dashboard-energy { grid-column:span 2; }
+/* 用电统计和用水统计都比普通指标卡宽一格，放得下逐台分项。 */
+.dashboard-energy,
+.dashboard-card[data-metric="water"] { grid-column:span 2; }
 .dashboard-energy-sub { margin:0; font-size:12px; color:var(--text-secondary,#8c959c); font-variant-numeric:tabular-nums; }
 .dashboard-energy-list { display:flex; flex-direction:column; gap:2px; max-height:64px; overflow-y:auto; }
 .dashboard-energy-list[hidden] { display:none; }
@@ -112,7 +113,8 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 :root[data-theme="dark"] .dashboard-energy-value { color:var(--text,#e8eaec); }
 @media (max-width:840px){
  .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); }
- .dashboard-energy { grid-column:span 2; }
+ .dashboard-energy,
+ .dashboard-card[data-metric="water"] { grid-column:span 2; }
 }
 :root[data-theme="dark"] .dashboard-card,
 :root[data-theme="dark"] .dashboard-chip { background:var(--surface-card,#202427); border-color:var(--border,#363c40); }

@@ -6,8 +6,9 @@ import type {Device,HomeCardStatus} from './types';
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
 export type DashboardMetric='temperature'|'humidity'|'power'|'tds'|'weight'|'water';
 /** 云端历史里存在的指标；功率卡已换成用电统计，体重与水质卡已移除，都不再单独取数。 */
-type HistoryMetric='temperature'|'humidity'|'water';
-const METRICS:readonly HistoryMetric[]=['temperature','humidity','water'];
+/** 云端历史里存在的指标；用水量单独成卡（日用量），不再并进 2 分钟桶。 */
+type HistoryMetric='temperature'|'humidity';
+const METRICS:readonly HistoryMetric[]=['temperature','humidity'];
 const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重',water:'用水量'};
 const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg',water:'L'};
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
@@ -64,14 +65,19 @@ export function clearPoints(homeId:string):void{
 /** 后端按指标各返回一条云端时序（时间戳是秒）。 */
 export interface DashboardSample{at:number;value:number}
 export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null}
+/** 单台用水设备的今日/当月用量（升）。 */
+export interface DashboardWaterDevice{did:string;name:string;model:string;today?:number|null;month?:number|null}
 export interface DashboardHistory{
  fetchedAt:number;
  temperature:DashboardSample[];
  humidity:DashboardSample[];
+ /** 近 14 天全屋每日用水量（升），直接画柱状图。 */
  water:DashboardSample[];
- /** 用水量：当日 / 当月累计（升），由后端按累计读数差值算好。 */
+ /** 用水量：当日 / 当月累计（升），多台设备求和。 */
  waterToday?:number|null;
  waterMonth?:number|null;
+ /** 每台用水设备的分项。 */
+ waterDevices:DashboardWaterDevice[];
  /** 全屋用电：今日 / 近 30 天合计（kWh）与每台设备分项。 */
  energyToday?:number|null;
  energyMonth?:number|null;
@@ -99,8 +105,7 @@ export function mergeHistory(homeId:string,history:DashboardHistory,now=Date.now
   }
   for(const [at,values] of buckets){
    const total=values.reduce((sum,value)=>sum+value,0);
-   const value=metric==='water'?Math.max(...values):total/values.length;
-   byBucket.set(at,{...(byBucket.get(at)??{at}),[metric]:Math.round(value*10)/10});
+   byBucket.set(at,{...(byBucket.get(at)??{at}),[metric]:Math.round(total/values.length*10)/10});
   }
  }
  const merged=[...byBucket.values()].sort((a,b)=>a.at-b.at).slice(-MAX_POINTS);
@@ -172,13 +177,14 @@ export function overviewCounts(devices:Device[],monitorCount:number){
  };
 }
 
-/** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。 */
-function sparkline(samples:{value:number;at:number}[],unit=''):HTMLElement{
+/** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。
+ *  `daily` 用于按天统计的序列，横轴提示改成「月/日」而不是「时:分」。 */
+function sparkline(samples:{value:number;at:number}[],unit='',daily=false,hint?:string):HTMLElement{
  const chart=element('div','dashboard-spark');
  if(samples.length<2){
   chart.dataset.empty='true';
   // 一个点就已经存下了，差的只是「再来一个点」——按实际间隔提示，别吓人。
-  chart.append(element('span','dashboard-spark-hint',samples.length?`再等 ${BUCKET/60000} 分钟出趋势`:'正在读取当前读数'));
+  chart.append(element('span','dashboard-spark-hint',hint??(samples.length?`再等 ${BUCKET/60000} 分钟出趋势`:'正在读取当前读数')));
   return chart;
  }
  const values=samples.map(sample=>sample.value);
@@ -188,7 +194,7 @@ function sparkline(samples:{value:number;at:number}[],unit=''):HTMLElement{
  for(const sample of samples){
   const bar=element('i','dashboard-spark-bar');
   bar.style.height=`${Math.max(6,Math.round((sample.value-min)/span*100))}%`;
-  const text=`${sample.value}${unit} · ${clock(sample.at)}`;
+  const text=`${sample.value}${unit} · ${daily?day(sample.at):clock(sample.at)}`;
   bar.dataset.tip=text;
   bar.title=text;
   bar.addEventListener('mouseenter',()=>{
@@ -204,8 +210,13 @@ function sparkline(samples:{value:number;at:number}[],unit=''):HTMLElement{
  return chart;
 }
 
-/** 用水量：当前读数 + 当日 / 当月累计。 */
-export interface DashboardWater{today?:number|null;month?:number|null}
+/** 用水统计：今日 / 当月 + 近 14 天日用量，逐台明细折叠在右上角。 */
+export interface DashboardWater{
+ today?:number|null;
+ month?:number|null;
+ devices:DashboardWaterDevice[];
+ days:{at:number;value:number}[];
+}
 
 /** 净水器页面查到的用水统计（升）。 */
 export interface DashboardWaterUsage{
@@ -217,22 +228,50 @@ export interface DashboardWaterUsage{
 function liter(value:number|undefined|null):string{
  if(typeof value!=='number'||!Number.isFinite(value))return '--';
  if(value>=100)return value.toFixed(0);
- if(value>=10)return value.toFixed(1);
  return value.toFixed(1);
 }
 
-/** 用水量卡：最新读数在上，下面是当日和当月累计。 */
-function waterCard(points:DashboardPoint[],water:DashboardWater|undefined):HTMLElement{
- const card=metricCard('water',points);
- if(!water)return card;
- const today=typeof water.today==='number'?water.today:undefined;
- const month=typeof water.month==='number'?water.month:undefined;
- if(today===undefined&&month===undefined)return card;
- const sub=element('p','dashboard-energy-sub',
-  `今日 ${liter(today)} L · 本月 ${liter(month)} L`);
- // 插在趋势图前面，读数 → 当日/当月 → 曲线的顺序。
- const spark=card.querySelector('.dashboard-spark');
- if(spark)card.insertBefore(sub,spark);else card.append(sub);
+/** 用水统计卡：今日为读数，本月在下方，柱状图是每天的用量。 */
+function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):HTMLElement{
+ const card=element('article','dashboard-card');
+ card.dataset.metric='water';
+ const devices=water?.devices??[];
+ const head=element('header','dashboard-card-head',element('span','dashboard-card-label','用水统计'));
+ const list=devices.length?element('div','dashboard-energy-list'):undefined;
+ if(list){
+  const toggle=element('button','dashboard-energy-toggle',`${devices.length} 台设备`);
+  toggle.type='button';
+  toggle.dataset.focusKey='dashboard-water-toggle';
+  toggle.setAttribute('aria-expanded','false');
+  toggle.title='展开每台设备的用水量';
+  list.hidden=true;
+  toggle.addEventListener('click',()=>{
+   const open=toggle.getAttribute('aria-expanded')==='true';
+   toggle.setAttribute('aria-expanded',open?'false':'true');
+   toggle.title=open?'展开每台设备的用水量':'收起每台设备的用水量';
+   list.hidden=open;
+  });
+  head.append(toggle);
+ }else head.append(element('span','dashboard-card-when',water?'暂无用水设备':'读取中'));
+ card.append(head);
+ const today=typeof water?.today==='number'?water.today:undefined;
+ card.append(element('p','dashboard-card-value',
+  element('strong','',today===undefined?'--':liter(today)),
+  element('span','dashboard-card-unit',today===undefined?'':'L 今日')));
+ const month=typeof water?.month==='number'?water.month:undefined;
+ card.append(element('p','dashboard-energy-sub',`本月 ${liter(month)} L`));
+ if(list){
+  for(const device of devices){
+   const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
+   if(onOpen)(row as HTMLButtonElement).type='button';
+   row.append(element('span','dashboard-energy-name',device.name||device.model),
+    element('span','dashboard-energy-value',`今日 ${liter(device.today)} L`));
+   if(onOpen)row.addEventListener('click',()=>onOpen(device.did));
+   list.append(row);
+  }
+  card.append(list);
+ }
+ card.append(sparkline(water?.days??[],' L',true,'云端暂无每日用水记录'));
  return card;
 }
 
@@ -376,6 +415,13 @@ function clock(at:number|undefined):string{
  return `${hours}:${minutes}`;
 }
 
+/** 按天统计的横轴标签：月/日。 */
+function day(at:number|undefined):string{
+ if(!at)return '';
+ const date=new Date(at);
+ return `${date.getMonth()+1}/${date.getDate()}`;
+}
+
 export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
@@ -418,10 +464,11 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');
- for(const key of ['temperature','humidity','energy','water'] as const){
+ for(const key of ['temperature','humidity','energy'] as const){
   if(key==='energy'){grid.append(energyCard(model.energy,options.onOpenDevice));continue;}
-  grid.append(key==='water'?waterCard(model.points,model.water):metricCard(key,model.points));
+  grid.append(metricCard(key,model.points));
  }
+ grid.append(waterCard(model.water,options.onOpenDevice));
  section.append(grid);
  return section;
 }

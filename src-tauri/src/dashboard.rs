@@ -6,7 +6,7 @@ use crate::{
     models::{epoch_secs, Device, DevicePanel, Property},
     spec::SpecRepository,
 };
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -39,6 +39,9 @@ const MAX_TRIES: usize = 4;
 const MAX_ENERGY: usize = 6;
 /// 日统计是逐台云端查询，一次最多试这么多台，避免拖住看板加载。
 const MAX_ENERGY_TRIES: usize = 10;
+/// 用水统计同理：最多合并几台，最多试几台。
+const MAX_WATER: usize = 4;
+const MAX_WATER_TRIES: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Metric {
@@ -48,7 +51,8 @@ pub enum Metric {
 }
 
 impl Metric {
-    const ALL: [Metric; 3] = [Metric::Temperature, Metric::Humidity, Metric::Water];
+    /// 用水量单独统计（要合并多台设备、还要算日用量），不在这轮循环里。
+    const ALL: [Metric; 2] = [Metric::Temperature, Metric::Humidity];
 
     fn label(self) -> &'static str {
         match self {
@@ -83,12 +87,14 @@ pub struct History {
     pub fetched_at: u64,
     pub temperature: Vec<Sample>,
     pub humidity: Vec<Sample>,
-    /// 用水量（升）。
+    /// 近 14 天全屋每日用水量（升），用来画柱状趋势。
     pub water: Vec<Sample>,
-    /// 当日用水量（升），按累计读数首尾差值算。
+    /// 当日用水量（升），多台用水设备求和。
     pub water_today: Option<f64>,
-    /// 当月用水量（升）。
+    /// 当月用水量（升，自然月）。
     pub water_month: Option<f64>,
+    /// 每台用水设备的分项（今日 / 当月）。
+    pub water_devices: Vec<WaterUsage>,
     /// 全屋合计（今日 / 近 30 天），单位 kWh。
     pub energy_today: Option<f64>,
     pub energy_month: Option<f64>,
@@ -149,6 +155,9 @@ fn score(metric: Metric, property: &Property) -> Option<u8> {
                 || name.contains("total");
             if water && total {
                 Some(0)
+            } else if total && flow {
+                // 净水器 RO 滤芯的 `filter-used-flow`：累计制水量，名字里没有 water。
+                Some(1)
             } else if water && flow {
                 Some(1)
             } else if flow || (water && matches_volume_unit(&unit)) {
@@ -162,13 +171,29 @@ fn score(metric: Metric, property: &Property) -> Option<u8> {
 
 /// 只在标准服务里找，避免把子设备的同名属性算进来。
 fn property<'a>(metric: Metric, panel: &'a DevicePanel) -> Option<&'a Property> {
-    panel
+    properties(metric, panel).into_iter().next()
+}
+
+/// 同一指标可能有多条候选属性（净水器既有 `water-consumption` 也有 `filter-used-flow`），
+/// 按优先级排好序，逐条试到能读到数据为止。
+fn properties<'a>(metric: Metric, panel: &'a DevicePanel) -> Vec<&'a Property> {
+    let mut ranked: Vec<(u8, &Property)> = panel
         .services
         .iter()
         .flat_map(|service| service.properties.iter())
         .filter_map(|property| score(metric, property).map(|rank| (rank, property)))
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(_, property)| property)
+        .collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, property)| property).collect()
+}
+
+/// 用水量的单位换算到升。设备有的报毫升、有的报立方米，直接当升会差三个数量级。
+fn volume_scale(property: &Property) -> f64 {
+    match unit(property).as_str() {
+        "ml" | "milliliter" | "millilitre" | "毫升" => 0.001,
+        "m3" | "cubic-meter" | "立方米" => 1000.0,
+        _ => 1.0,
+    }
 }
 
 /// 云端的 `value` 是 `"[27.4]"` 这样的 JSON 字符串（或数字），两种都要认。
@@ -448,13 +473,7 @@ pub async fn load(
             };
             tried += 1;
             let key = format!("{}.{}", property.siid, property.piid);
-            // 用水量要算当月累计，读的窗口比其它指标长。
-            let from = if metric == Metric::Water {
-                month_start.min(start)
-            } else {
-                start
-            };
-            let mut points = read(cloud, device, owner, &key, from, end).await;
+            let mut points = read(cloud, device, owner, &key, start, end).await;
             if points.is_empty() {
                 points = summary(cloud, device, owner, metric, start, end).await;
             }
@@ -467,10 +486,6 @@ pub async fn load(
             if points.is_empty() {
                 continue;
             }
-            if metric == Metric::Water {
-                history.water_today = water_delta(&points, today_start, end);
-                history.water_month = water_delta(&points, month_start, end);
-            }
             *history.slot(metric) = points;
             filled = true;
             break;
@@ -480,6 +495,56 @@ pub async fn load(
                 .warnings
                 .push(format!("{}：云端没有取到历史记录", metric.label()));
         }
+    }
+
+    // 用水统计：所有带用水计量的设备合并成一份，同时保留每台的分项。
+    let mut water_devices: Vec<WaterUsage> = Vec::new();
+    let mut water_days: HashMap<u64, f64> = HashMap::new();
+    let mut water_candidates = pool.clone();
+    water_candidates.sort_by_key(|device| (!metric_hint(Metric::Water, device), hint_rank(device)));
+    water_candidates.truncate(MAX_WATER_TRIES);
+    // 整块用水统计给个总预算，别让一两台慢设备把看板拖到超时。
+    let water_budget = std::time::Instant::now();
+    for device in water_candidates {
+        if water_devices.len() >= MAX_WATER || water_budget.elapsed() > Duration::from_secs(15) {
+            break;
+        }
+        let Ok(Ok(report)) = timeout(
+            Duration::from_secs(10),
+            water_usage_cached(cloud, specs, device, owner, &mut cache),
+        )
+        .await
+        else {
+            continue;
+        };
+        if report.today.is_none() && report.month.is_none() && report.days.is_empty() {
+            continue;
+        }
+        for day in &report.days {
+            *water_days.entry(day.at).or_default() += day.value;
+        }
+        water_devices.push(report);
+    }
+    let total = |pick: fn(&WaterUsage) -> Option<f64>| -> Option<f64> {
+        let values: Vec<f64> = water_devices.iter().filter_map(pick).collect();
+        (!values.is_empty()).then(|| round1(values.iter().sum()))
+    };
+    history.water_today = total(|usage| usage.today);
+    history.water_month = total(|usage| usage.month);
+    let mut days: Vec<Sample> = water_days
+        .into_iter()
+        .map(|(at, value)| Sample {
+            at,
+            value: round1(value),
+        })
+        .collect();
+    days.sort_by_key(|sample| sample.at);
+    history.water = days.split_off(days.len().saturating_sub(14));
+    history.water_devices = water_devices;
+    if history.water_devices.is_empty() {
+        history
+            .warnings
+            .push("用水统计：没有找到带用水计量的设备".into());
     }
 
     // 用电统计：把所有带计量服务的设备合并成一份，同时保留每台的分项。
@@ -555,9 +620,78 @@ pub async fn load(
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaterUsage {
+    pub did: String,
+    pub name: String,
+    pub model: String,
     pub today: Option<f64>,
     pub month: Option<f64>,
     pub days: Vec<Sample>,
+}
+
+/// 云端按天统计的用水量（属性原单位）。每行就是当天用量，比累计读数差值准。
+async fn daily_stats(
+    cloud: &Cloud,
+    device: &Device,
+    property: &Property,
+    start: u64,
+    end: u64,
+) -> Vec<(u64, f64)> {
+    let key = format!("{}.{}", property.siid, property.piid);
+    let Ok(rows) = cloud
+        .statistics(device, &key, "stat_day_v3", start, end, 31)
+        .await
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<(u64, f64)> = Vec::new();
+    for row in &rows {
+        let Some(at) = row["time"].as_u64() else {
+            continue;
+        };
+        if at < start || at > end {
+            continue;
+        }
+        let Some(value) = row["value"]
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|value| number(&value))
+        else {
+            continue;
+        };
+        if !value.is_finite() || value < 0.0 {
+            continue;
+        }
+        out.push((at, value));
+    }
+    out.sort_by_key(|(at, _)| *at);
+    out
+}
+
+/// 把按天统计折成近 14 天的柱状序列。
+fn daily_series(rows: &[(u64, f64)], today_start: u64, scale: f64) -> Vec<Sample> {
+    let from = today_start.saturating_sub(13 * 86400);
+    let mut days: Vec<Sample> = rows
+        .iter()
+        .filter(|(at, _)| *at >= from)
+        .map(|(at, value)| Sample {
+            at: *at,
+            value: round1(value * scale),
+        })
+        .collect();
+    days.sort_by_key(|sample| sample.at);
+    days
+}
+
+/// 没有日统计时，用累计读数的首尾差值倒推每日用量。
+fn daily_deltas(points: &[Sample], today_start: u64) -> Vec<Sample> {
+    let mut days = Vec::new();
+    for offset in (0..14).rev() {
+        let from = today_start.saturating_sub(offset * 86400);
+        if let Some(value) = water_delta(points, from, from + 86400) {
+            days.push(Sample { at: from, value });
+        }
+    }
+    days
 }
 
 /// 净水器页面的用水统计：按累计读数差值算今日/当月，再给出近 14 天每日用量。
@@ -567,32 +701,98 @@ pub async fn water_usage(
     device: &Device,
     owner: &str,
 ) -> Result<WaterUsage> {
-    let end = epoch_secs();
-    let now = Local::now();
-    let today_start = local_midnight(now.date_naive());
-    let month_start = today_start.saturating_sub(29 * 86400);
-    let mut report = WaterUsage::default();
     let mut cache = HashMap::new();
-    let Some(panel) = panel_for(specs, &mut cache, device).await else {
+    water_usage_cached(cloud, specs, device, owner, &mut cache).await
+}
+
+/// 看板里多台设备共用同一份面板缓存，避免同一台设备被重复拉 spec。
+async fn water_usage_cached(
+    cloud: &Cloud,
+    specs: &SpecRepository,
+    device: &Device,
+    owner: &str,
+    cache: &mut HashMap<String, Option<DevicePanel>>,
+) -> Result<WaterUsage> {
+    let end = epoch_secs();
+    let today = Local::now().date_naive();
+    let today_start = local_midnight(today);
+    // 「当月」按自然月算，用户看的是本月账单，不是滚动 30 天。
+    let month_start = local_midnight(today.with_day(1).unwrap_or(today));
+    let fortnight = today_start.saturating_sub(13 * 86400);
+    let window = month_start.min(fortnight);
+    let mut report = WaterUsage {
+        did: device.did.clone(),
+        name: device.name.clone(),
+        model: device.model.clone(),
+        ..WaterUsage::default()
+    };
+    let Some(panel) = panel_for(specs, cache, device).await else {
         return Ok(report);
     };
-    let Some(property) = property(Metric::Water, &panel) else {
-        return Ok(report);
-    };
-    let key = format!("{}.{}", property.siid, property.piid);
-    let points = read(cloud, device, owner, &key, month_start, end).await;
-    if points.is_empty() {
-        return Ok(report);
-    }
-    report.today = water_delta(&points, today_start, end);
-    report.month = water_delta(&points, month_start, end);
-    let mut days = Vec::new();
-    for offset in (0..14).rev() {
-        let from = today_start.saturating_sub(offset * 86400);
-        if let Some(value) = water_delta(&points, from, from + 86400) {
-            days.push(Sample { at: from, value });
+    // 净水器既有 `water-consumption` 也有 RO 滤芯的 `filter-used-flow`，逐条试。
+    // 只试前两条：每条都要发云端请求，试太多会拖过页面的超时。
+    for property in properties(Metric::Water, &panel).into_iter().take(2) {
+        let scale = volume_scale(property);
+        let rows = match timeout(
+            Duration::from_secs(6),
+            daily_stats(cloud, device, property, window, end),
+        )
+        .await
+        {
+            Ok(rows) => rows,
+            Err(_) => Vec::new(),
+        };
+        if !rows.is_empty() {
+            let today = rows
+                .iter()
+                .find(|(at, _)| *at >= today_start)
+                .map(|(_, value)| round1(value * scale));
+            let month: Vec<f64> = rows
+                .iter()
+                .filter(|(at, _)| *at >= month_start)
+                .map(|(_, value)| *value)
+                .collect();
+            let month = (!month.is_empty()).then(|| round1(month.iter().sum::<f64>() * scale));
+            let days = daily_series(&rows, today_start, scale);
+            // 日统计本该是「每天增量」。若今日大于当月，说明这个键返回的是累计值，
+            // 不能当用量用，退回累计读数差值那条路。
+            let plausible = match (today, month) {
+                (Some(today), Some(month)) => today <= month + 0.5,
+                _ => true,
+            };
+            if plausible && (today.is_some() || month.is_some() || !days.is_empty()) {
+                report.today = today;
+                report.month = month;
+                report.days = days;
+                return Ok(report);
+            }
+        }
+        let key = format!("{}.{}", property.siid, property.piid);
+        let points = match timeout(
+            Duration::from_secs(8),
+            read(cloud, device, owner, &key, window, end),
+        )
+        .await
+        {
+            Ok(points) => points,
+            Err(_) => Vec::new(),
+        };
+        if points.is_empty() {
+            continue;
+        }
+        let scaled: Vec<Sample> = points
+            .into_iter()
+            .map(|sample| Sample {
+                at: sample.at,
+                value: sample.value * scale,
+            })
+            .collect();
+        report.today = water_delta(&scaled, today_start, end);
+        report.month = water_delta(&scaled, month_start, end);
+        report.days = daily_deltas(&scaled, today_start);
+        if report.today.is_some() || report.month.is_some() || !report.days.is_empty() {
+            return Ok(report);
         }
     }
-    report.days = days;
     Ok(report)
 }

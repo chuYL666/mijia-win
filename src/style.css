@@ -920,6 +920,7 @@ button.detail-power-card:disabled .native-power { opacity:.5; }
 .purifier-usage-unit{font-size:12px;line-height:16px;font-weight:400;color:var(--text-secondary,#708fa9)}
 .purifier-usage-label{margin:2px 0 0;font-size:var(--device-aux-size,12px);line-height:16px;color:var(--text-muted,#9aa7b2)}
 .purifier-usage-value.reading-unavailable{font-size:13px;line-height:30px;color:var(--text-muted,#9aa7b2)}
+.purifier-usage-note{margin:6px 0 4px;font-size:var(--device-aux-size,12px);line-height:16px;color:var(--text-muted,#9aa7b2)}
 .purifier-filters{margin:12px 20px 22px;padding:14px 16px;border-radius:var(--device-card-radius,16px);background:var(--surface-card,#fff);flex:none}
 .purifier-filters-title{margin:0 0 10px;font-size:var(--device-description-size);line-height:18px;font-weight:500;color:var(--text-secondary,#708fa9)}
 .purifier-filter + .purifier-filter{margin-top:12px}
