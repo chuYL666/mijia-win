@@ -66,7 +66,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint} from './dashboard';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -566,6 +566,7 @@ export class App {
   private dashboardPoints:DashboardPoint[]=[];
   /** 云端用电统计：今日/本月合计、逐台分项与近 14 天趋势。 */
   private dashboardEnergy?:DashboardEnergy;
+  private dashboardWater?:DashboardWater;
   private dashboardTimer?:ReturnType<typeof setInterval>;
   private dashboardHistoryTimer?:ReturnType<typeof setInterval>;
   /** 已经补过云端历史的家庭+世代，避免每次渲染都重拉。 */
@@ -996,6 +997,7 @@ export class App {
       this.snapshot = snapshot;
       this.dashboardPoints = loadPoints(snapshot.homeId);
       this.dashboardEnergy = undefined;
+      this.dashboardWater = undefined;
       this.dashboardHistoryFor = undefined;
       this.scenes.connect(snapshot);
       // Only inventory, task membership and local layout gate the first paint.
@@ -1571,8 +1573,9 @@ export class App {
         devices:history.energy??[],
         today:history.energyToday,
         month:history.energyMonth,
-        days:(history.energyDays??[]).map(sample=>sample.value),
+        days:(history.energyDays??[]).map(sample=>({at:sample.at*1000,value:sample.value})),
       };
+      this.dashboardWater={today:history.waterToday,month:history.waterMonth};
       this.patchDashboard();
     }catch{
       // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。
@@ -1590,7 +1593,7 @@ export class App {
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy},{onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did)});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did)});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;
@@ -2396,8 +2399,10 @@ export class App {
         page.dataset.presentationTemplate='card-switch';
         return this.withUiResourceMetadata(element('div','device-stage',page));
       }
-      if(appliance==='water-purifier'&&this.purifierView.page==='home')
-        return this.withUiResourceMetadata(purifierPage({device:washer,panel,back}));
+      if(appliance==='water-purifier'&&this.purifierView.page==='home'){
+        const context=this.context;
+        return this.withUiResourceMetadata(purifierPage({device:washer,panel,back,waterUsage:context?()=>api.purifierWaterUsage({...context}).catch(()=>null):undefined}));
+      }
       if(appliance==='fridge'&&(!panel||!fridgeProfile(panel))){
         const context={...this.context},epoch=this.panelEpoch;
         const current=()=>epoch===this.panelEpoch&&sameContext(context,this.context)&&!this.presentationRoute.changed;
@@ -2527,7 +2532,8 @@ export class App {
         const back=button('','page-icon-button',()=>{if(current()){this.purifierView={page:'functions',filter:0};this.render(true);}},'back');back.setAttribute('aria-label','返回设备设置');
         page.append(element('header','device-page-header',back,element('div','device-page-title',element('h2','','设备功能'))),element('div','device-page-scroll',this.renderGenericFunctions(washer,true,document)));stage.append(page);return this.withUiResourceMetadata(stage,document);
       }
-      return this.withUiResourceMetadata(purifierPage({device:washer,panel:this.panel,back:()=>this.closePanel()}));
+      const waterContext=this.context;
+      return this.withUiResourceMetadata(purifierPage({device:washer,panel:this.panel,back:()=>this.closePanel(),waterUsage:waterContext?()=>api.purifierWaterUsage({...waterContext}).catch(()=>null):undefined}));
     }
     if(washer&&this.panel&&this.context&&washerPageEligible(washer,this.panel)){
       const panel=this.panel,context={...this.context},epoch=this.panelEpoch;

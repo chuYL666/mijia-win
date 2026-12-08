@@ -162,8 +162,45 @@ function usageSection(usage:PurifierUsage,online:boolean):HTMLElement|undefined{
  return section;
 }
 
+/** 用水统计：今日 / 当月用量来自云端累计读数的差值，异步填进来。 */
+function waterStat(label:string):{node:HTMLElement;set:(value:number|undefined)=>void}{
+ const line=element('p','purifier-usage-value');
+ const node=element('div','purifier-usage-stat',line,element('p','purifier-usage-label',label));
+ const set=(value:number|undefined)=>{
+  line.replaceChildren();
+  if(value===undefined||!Number.isFinite(value)){
+   line.classList.add('reading-unavailable');
+   line.append(missingReadingText);
+   return;
+  }
+  line.classList.remove('reading-unavailable');
+  const reading=litres(value*1000);
+  line.append(element('span','purifier-usage-number',reading.text));
+  if(reading.unit)line.append(element('span','purifier-usage-unit',reading.unit));
+ };
+ set(undefined);
+ return {node,set};
+}
+
+function waterHistorySection(load:()=>Promise<{today?:number|null;month?:number|null}|null>):HTMLElement{
+ const section=element('section','purifier-usage');
+ section.append(element('h3','purifier-usage-title','用水统计'));
+ const today=waterStat('今日用水'),month=waterStat('本月用水');
+ section.append(element('div','purifier-usage-grid',today.node,month.node));
+ void load()
+  .then(report=>{
+   today.set(typeof report?.today==='number'?report.today:undefined);
+   month.set(typeof report?.month==='number'?report.month:undefined);
+  })
+  .catch(()=>{
+   today.set(undefined);
+   month.set(undefined);
+  });
+ return section;
+}
+
 /** Desktop purifier is a status-only page. */
-export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;softener?:boolean}):HTMLElement{
+export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;softener?:boolean;waterUsage?:()=>Promise<{today?:number|null;month?:number|null}|null>}):HTMLElement{
  const readings=p.softener?{}:purifierReadings(p.panel);
  const {tds,raw,temperature}=readings;
  const filters=p.softener?[]:purifierFilters(p.panel);
@@ -210,5 +247,6 @@ export function purifierPage(p:{device:Device;panel?:DevicePanel;back:()=>void;s
  if(filters.length)body.append(filterSection(filters,p.device.online));
  const usageCard=usageSection(usage,p.device.online);
  if(usageCard)body.append(usageCard);
+ if(!p.softener&&p.waterUsage)body.append(waterHistorySection(p.waterUsage));
  return stage;
 }

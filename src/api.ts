@@ -91,6 +91,8 @@ export const api = {
   cameraDiagnosticLog:(did:string,limit=200)=>call<string[]>('camera_diagnostic_log',{did,limit}),
   scaleHistory:(context:DeviceContext,query:import('./scale-history').ScaleQuery)=>
     withDeadline(call<import('./scale-history').ScaleHistory>('scale_history',{...context,query}),25000,'称重数据读取超时，请重试。'),
+  purifierWaterUsage:(context:DeviceContext)=>
+    withDeadline(call<import('./dashboard').DashboardWaterUsage>('purifier_water_usage',{...context}),30000,'用水统计读取超时，请重试。'),
   changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>
     withDeadline(call<void>('change_scale_pending',{...context,change}),25000,'操作超时，请稍后重试。'),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),

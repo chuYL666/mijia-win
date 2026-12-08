@@ -495,6 +495,16 @@ mod desktop {
         .unwrap_or_default())
     }
     #[tauri::command]
+    async fn purifier_water_usage(
+        state: tauri::State<'_, AppState>,
+        home_id: String,
+        generation: u64,
+        did: String,
+    ) -> Result<crate::dashboard::WaterUsage> {
+        Box::pin(state.purifier_water_usage(home_id, generation, did)).await
+    }
+
+    #[tauri::command]
     async fn scale_history(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1496,6 +1506,7 @@ mod desktop {
                 close_monitor_window,
                 monitor_window_home,
                 camera_diagnostic_log,
+                purifier_water_usage,
                 scale_history,
                 change_scale_pending,
                 monitor_detail_open,

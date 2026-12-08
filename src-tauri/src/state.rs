@@ -927,6 +927,31 @@ impl AppState {
         result
     }
 
+    /// 净水器页面的用水统计：今日 / 当月 / 近 14 天每日用量，只读云端。
+    pub async fn purifier_water_usage(
+        &self,
+        home_id: String,
+        generation: u64,
+        did: String,
+    ) -> Result<crate::dashboard::WaterUsage> {
+        let (cloud, device) = self.device(&home_id, generation, &did).await?;
+        let owner = {
+            let inner = self.inner.lock().await;
+            inner
+                .homes
+                .iter()
+                .find(|h| h.id == home_id)
+                .map(|h| h.owner_id.clone())
+                .ok_or_else(AppError::stale)?
+        };
+        let load = crate::dashboard::water_usage(&cloud, &self.specs, &device, &owner);
+        let result = tokio::time::timeout(Duration::from_secs(30), load)
+            .await
+            .map_err(|_| AppError::new("network", "读取用水统计超时，请重试。", true))?;
+        self.inner.lock().await.check(&home_id, generation)?;
+        result
+    }
+
     pub async fn router_rates(
         &self,
         home_id: String,

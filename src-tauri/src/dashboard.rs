@@ -12,6 +12,27 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use tokio::time::{timeout, Duration};
 
+/// 用水量属性是累计读数（升，只增不减），当日/当月用量取区间内首尾差值。
+fn water_delta(points: &[Sample], from: u64, to: u64) -> Option<f64> {
+    let before = points
+        .iter()
+        .filter(|sample| sample.at < from)
+        .last()
+        .map(|sample| sample.value);
+    let inside: Vec<&Sample> = points
+        .iter()
+        .filter(|sample| sample.at >= from && sample.at < to)
+        .collect();
+    let first = inside.first()?.value;
+    let last = inside.last()?.value;
+    // 只有一条且没有更早的基线时算不出差值，不猜。
+    if inside.len() < 2 && before.is_none() {
+        return None;
+    }
+    let delta = last - before.unwrap_or(first);
+    (delta.is_finite() && delta >= 0.0).then(|| round1(delta))
+}
+
 /// 面板要靠云端 MIoT 描述才能定位 siid/piid，每个指标最多试这么多台，避免拖慢首页。
 const MAX_TRIES: usize = 4;
 /// 用电统计最多合并这么多台设备，够覆盖插座 + 空调伴侣 + 智能开关。
@@ -64,6 +85,10 @@ pub struct History {
     pub humidity: Vec<Sample>,
     /// 用水量（升）。
     pub water: Vec<Sample>,
+    /// 当日用水量（升），按累计读数首尾差值算。
+    pub water_today: Option<f64>,
+    /// 当月用水量（升）。
+    pub water_month: Option<f64>,
     /// 全屋合计（今日 / 近 30 天），单位 kWh。
     pub energy_today: Option<f64>,
     pub energy_month: Option<f64>,
@@ -388,6 +413,9 @@ pub async fn load(
     let end = epoch_secs();
     let hours = hours.clamp(1, 24 * 7) as u64;
     let start = end.saturating_sub(hours * 3600);
+    let now = Local::now();
+    let today_start = local_midnight(now.date_naive());
+    let month_start = today_start.saturating_sub(29 * 86400);
     let mut history = History {
         fetched_at: end,
         ..History::default()
@@ -420,7 +448,13 @@ pub async fn load(
             };
             tried += 1;
             let key = format!("{}.{}", property.siid, property.piid);
-            let mut points = read(cloud, device, owner, &key, start, end).await;
+            // 用水量要算当月累计，读的窗口比其它指标长。
+            let from = if metric == Metric::Water {
+                month_start.min(start)
+            } else {
+                start
+            };
+            let mut points = read(cloud, device, owner, &key, from, end).await;
             if points.is_empty() {
                 points = summary(cloud, device, owner, metric, start, end).await;
             }
@@ -432,6 +466,10 @@ pub async fn load(
             }
             if points.is_empty() {
                 continue;
+            }
+            if metric == Metric::Water {
+                history.water_today = water_delta(&points, today_start, end);
+                history.water_month = water_delta(&points, month_start, end);
             }
             *history.slot(metric) = points;
             filled = true;
@@ -445,10 +483,7 @@ pub async fn load(
     }
 
     // 用电统计：把所有带计量服务的设备合并成一份，同时保留每台的分项。
-    let now = Local::now();
-    let today_start = local_midnight(now.date_naive());
     let yesterday_start = today_start.saturating_sub(86400);
-    let month_start = today_start.saturating_sub(29 * 86400);
     let mut day_totals: HashMap<u64, f64> = HashMap::new();
     let mut energy_candidates = pool.clone();
     energy_candidates.sort_by_key(|device| (!energy_hint(device), hint_rank(device)));
@@ -514,4 +549,50 @@ pub async fn load(
             .push("用电统计：没有找到带电量计量的设备".into());
     }
     Ok(history)
+}
+
+/// 单台设备的用水统计（升）：今日、当月，以及近 14 天每日用量。
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaterUsage {
+    pub today: Option<f64>,
+    pub month: Option<f64>,
+    pub days: Vec<Sample>,
+}
+
+/// 净水器页面的用水统计：按累计读数差值算今日/当月，再给出近 14 天每日用量。
+pub async fn water_usage(
+    cloud: &Cloud,
+    specs: &SpecRepository,
+    device: &Device,
+    owner: &str,
+) -> Result<WaterUsage> {
+    let end = epoch_secs();
+    let now = Local::now();
+    let today_start = local_midnight(now.date_naive());
+    let month_start = today_start.saturating_sub(29 * 86400);
+    let mut report = WaterUsage::default();
+    let mut cache = HashMap::new();
+    let Some(panel) = panel_for(specs, &mut cache, device).await else {
+        return Ok(report);
+    };
+    let Some(property) = property(Metric::Water, &panel) else {
+        return Ok(report);
+    };
+    let key = format!("{}.{}", property.siid, property.piid);
+    let points = read(cloud, device, owner, &key, month_start, end).await;
+    if points.is_empty() {
+        return Ok(report);
+    }
+    report.today = water_delta(&points, today_start, end);
+    report.month = water_delta(&points, month_start, end);
+    let mut days = Vec::new();
+    for offset in (0..14).rev() {
+        let from = today_start.saturating_sub(offset * 86400);
+        if let Some(value) = water_delta(&points, from, from + 86400) {
+            days.push(Sample { at: from, value });
+        }
+    }
+    report.days = days;
+    Ok(report)
 }

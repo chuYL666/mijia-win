@@ -56,6 +56,7 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 :root[data-theme="dark"] .dashboard-sheet-panel { background:var(--surface-card,#202427); border-color:var(--border,#363c40); }
 :root[data-theme="dark"] .dashboard-sheet-row:hover { background:var(--surface-hover,#2a3034); }
 :root[data-theme="dark"] .dashboard-energy-row-link:hover { background:var(--surface-hover,#2a3034); }
+:root[data-theme="dark"] .dashboard-energy-toggle:hover { background:var(--surface-hover,#2a3034); color:var(--text,#e8eaec); }
 :root[data-theme="dark"] .dashboard-sheet-name { color:var(--text,#e8eaec); }
 .dashboard-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
 .dashboard-card {
@@ -71,14 +72,37 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-card-value { margin:0; display:flex; align-items:baseline; gap:4px; }
 .dashboard-card-value strong { font-size:22px; line-height:26px; color:var(--text,#171717); font-variant-numeric:tabular-nums; }
 .dashboard-card-unit { font-size:12px; color:var(--text-secondary,#8c959c); }
-.dashboard-spark { display:flex; align-items:flex-end; gap:2px; height:34px; margin-top:auto; }
+.dashboard-spark { display:flex; align-items:flex-end; gap:2px; height:34px; margin-top:auto; position:relative; }
 .dashboard-spark-bar { flex:1 1 0; min-width:2px; border-radius:2px 2px 0 0; background:var(--accent,#7aa7ff); opacity:.75; }
+/* 每个类别一条独立的色带，扫一眼就知道这张卡说的是什么。 */
+.dashboard-card[data-metric="temperature"] .dashboard-spark-bar { background:var(--chart-temperature,#e08a45); }
+.dashboard-card[data-metric="humidity"] .dashboard-spark-bar { background:var(--chart-humidity,#4a9bdb); }
+.dashboard-card[data-metric="water"] .dashboard-spark-bar { background:var(--chart-water,#2fa8b5); }
+.dashboard-card[data-metric="energy"] .dashboard-spark-bar { background:var(--chart-energy,#8c7ae0); }
+.dashboard-spark-bar:hover { opacity:1; }
+.dashboard-spark-tip {
+  position:absolute; left:50%; top:-19px; transform:translateX(-50%);
+  padding:2px 6px; border-radius:5px; white-space:nowrap; pointer-events:none; z-index:3;
+  font-size:10px; line-height:1.5; font-variant-numeric:tabular-nums;
+  background:var(--tooltip-surface,#1f2427); color:var(--tooltip-text,#f5f7f9);
+  box-shadow:0 2px 8px rgb(0 0 0 / 22%);
+}
 .dashboard-spark[data-empty="true"] { align-items:center; }
 .dashboard-spark-hint { font-size:11px; color:var(--text-secondary,#8c959c); }
 /* 用电统计：比普通指标卡宽一格，放得下逐台分项。 */
 .dashboard-energy { grid-column:span 2; }
 .dashboard-energy-sub { margin:0; font-size:12px; color:var(--text-secondary,#8c959c); font-variant-numeric:tabular-nums; }
 .dashboard-energy-list { display:flex; flex-direction:column; gap:3px; max-height:76px; overflow-y:auto; }
+.dashboard-energy-list[hidden] { display:none; }
+.dashboard-energy-toggle {
+  border:0; background:transparent; padding:2px 6px; margin:-2px -6px -2px 0;
+  font:inherit; font-size:11px; color:var(--text-secondary,#8c959c);
+  border-radius:6px; cursor:pointer;
+}
+.dashboard-energy-toggle::after { content:' ▾'; font-size:9px; }
+.dashboard-energy-toggle[aria-expanded="true"]::after { content:' ▴'; }
+.dashboard-energy-toggle:hover { background:var(--surface-hover,#f5f7f9); color:var(--text,#171717); }
+.dashboard-energy-toggle:focus-visible { outline:2px solid var(--accent,#1f7ae0); outline-offset:-2px; }
 .dashboard-energy-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:12px; }
 .dashboard-energy-row-link { width:100%; border:0; background:transparent; font:inherit; text-align:left; cursor:pointer; padding:2px 4px; margin:0 -4px; border-radius:6px; }
 .dashboard-energy-row-link:hover { background:var(--surface-hover,#f5f7f9); }

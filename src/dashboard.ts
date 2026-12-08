@@ -69,6 +69,9 @@ export interface DashboardHistory{
  temperature:DashboardSample[];
  humidity:DashboardSample[];
  water:DashboardSample[];
+ /** 用水量：当日 / 当月累计（升），由后端按累计读数差值算好。 */
+ waterToday?:number|null;
+ waterMonth?:number|null;
  /** 全屋用电：今日 / 近 30 天合计（kWh）与每台设备分项。 */
  energyToday?:number|null;
  energyMonth?:number|null;
@@ -133,6 +136,15 @@ export function metricSeries(points:DashboardPoint[],metric:DashboardMetric,limi
  const values=points.map(point=>point[metric]).filter(valid);
  return values.slice(-limit);
 }
+/** 和 `metricSeries` 一样，但带上每个点的时间，给悬浮提示用。 */
+export function metricSamples(points:DashboardPoint[],metric:DashboardMetric,limit=24):{value:number;at:number}[]{
+ const samples: {value:number;at:number}[]=[];
+ for(const point of points){
+  const value=point[metric];
+  if(valid(value))samples.push({value,at:point.at});
+ }
+ return samples.slice(-limit);
+}
 export function latestValue(points:DashboardPoint[],metric:DashboardMetric):number|undefined{
  return latestSample(points,metric)?.value;
 }
@@ -160,27 +172,74 @@ export function overviewCounts(devices:Device[],monitorCount:number){
  };
 }
 
-function sparkline(values:number[]):HTMLElement{
+/** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。 */
+function sparkline(samples:{value:number;at:number}[],unit=''):HTMLElement{
  const chart=element('div','dashboard-spark');
- if(values.length<2){
+ if(samples.length<2){
   chart.dataset.empty='true';
   // 一个点就已经存下了，差的只是「再来一个点」——按实际间隔提示，别吓人。
-  chart.append(element('span','dashboard-spark-hint',values.length?`再等 ${BUCKET/60000} 分钟出趋势`:'正在读取当前读数'));
+  chart.append(element('span','dashboard-spark-hint',samples.length?`再等 ${BUCKET/60000} 分钟出趋势`:'正在读取当前读数'));
   return chart;
  }
+ const values=samples.map(sample=>sample.value);
  const max=Math.max(...values),min=Math.min(...values),span=Math.max(max-min,0.0001);
- for(const value of values){
+ const tip=element('span','dashboard-spark-tip');
+ tip.hidden=true;
+ for(const sample of samples){
   const bar=element('i','dashboard-spark-bar');
-  bar.style.height=`${Math.max(6,Math.round((value-min)/span*100))}%`;
+  bar.style.height=`${Math.max(6,Math.round((sample.value-min)/span*100))}%`;
+  const text=`${sample.value}${unit} · ${clock(sample.at)}`;
+  bar.dataset.tip=text;
+  bar.title=text;
+  bar.addEventListener('mouseenter',()=>{
+   tip.textContent=text;
+   tip.hidden=false;
+  });
+  bar.addEventListener('mouseleave',()=>{
+   tip.hidden=true;
+  });
   chart.append(bar);
  }
+ chart.append(tip);
  return chart;
+}
+
+/** 用水量：当前读数 + 当日 / 当月累计。 */
+export interface DashboardWater{today?:number|null;month?:number|null}
+
+/** 净水器页面查到的用水统计（升）。 */
+export interface DashboardWaterUsage{
+ today?:number|null;
+ month?:number|null;
+ days:{at:number;value:number}[];
+}
+
+function liter(value:number|undefined|null):string{
+ if(typeof value!=='number'||!Number.isFinite(value))return '--';
+ if(value>=100)return value.toFixed(0);
+ if(value>=10)return value.toFixed(1);
+ return value.toFixed(1);
+}
+
+/** 用水量卡：最新读数在上，下面是当日和当月累计。 */
+function waterCard(points:DashboardPoint[],water:DashboardWater|undefined):HTMLElement{
+ const card=metricCard('water',points);
+ if(!water)return card;
+ const today=typeof water.today==='number'?water.today:undefined;
+ const month=typeof water.month==='number'?water.month:undefined;
+ if(today===undefined&&month===undefined)return card;
+ const sub=element('p','dashboard-energy-sub',
+  `今日 ${liter(today)} L · 本月 ${liter(month)} L`);
+ // 插在趋势图前面，读数 → 当日/当月 → 曲线的顺序。
+ const spark=card.querySelector('.dashboard-spark');
+ if(spark)card.insertBefore(sub,spark);else card.append(sub);
+ return card;
 }
 
 function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
  const latest=latestSample(points,metric);
  const value=latest?.value;
- const series=metricSeries(points,metric);
+ const series=metricSamples(points,metric);
  const card=element('article','dashboard-card');
  card.dataset.metric=metric;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label',FIELD_LABEL[metric]));
@@ -194,7 +253,7 @@ function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
  card.append(element('p','dashboard-card-value',
   element('strong','',value===undefined?'--':String(value)),
   element('span','dashboard-card-unit',value===undefined?'':FIELD_UNIT[metric])));
- card.append(sparkline(series));
+ card.append(sparkline(series,FIELD_UNIT[metric]));
  return card;
 }
 
@@ -204,7 +263,7 @@ export interface DashboardEnergy{
  today?:number|null;
  month?:number|null;
  /** 近 14 天的全屋日用电量（kWh）。 */
- days:number[];
+ days:{at:number;value:number}[];
 }
 
 function kwh(value:number):string{
@@ -214,22 +273,38 @@ function kwh(value:number):string{
  return value.toFixed(2);
 }
 
-/** 用电统计卡：今日合计、本月合计、逐台分项和近 14 天柱状趋势。 */
+/** 用电统计卡：默认只显示今日/本月，逐台明细收在右上角「N 台设备」里。 */
 function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void)):HTMLElement{
  const card=element('article','dashboard-card dashboard-energy');
  card.dataset.metric='energy';
  const devices=energy?.devices??[];
- card.append(element('header','dashboard-card-head',
-  element('span','dashboard-card-label','用电统计'),
-  element('span','dashboard-card-when',devices.length?`${devices.length} 台设备`:'暂无计量设备')));
+ const head=element('header','dashboard-card-head',
+  element('span','dashboard-card-label','用电统计'));
+ // 逐台明细默认折叠，点右上角设备数才展开，卡片先只留两个总数。
+ const list=devices.length?element('div','dashboard-energy-list'):undefined;
+ if(list){
+  const toggle=element('button','dashboard-energy-toggle',`${devices.length} 台设备`);
+  toggle.type='button';
+  toggle.dataset.focusKey='dashboard-energy-toggle';
+  toggle.setAttribute('aria-expanded','false');
+  toggle.title='展开每台设备的用电量';
+  list.hidden=true;
+  toggle.addEventListener('click',()=>{
+   const open=toggle.getAttribute('aria-expanded')==='true';
+   toggle.setAttribute('aria-expanded',open?'false':'true');
+   toggle.title=open?'展开每台设备的用电量':'收起每台设备的用电量';
+   list.hidden=open;
+  });
+  head.append(toggle);
+ }else head.append(element('span','dashboard-card-when','暂无计量设备'));
+ card.append(head);
  const today=energy?.today;
  const has=typeof today==='number';
  card.append(element('p','dashboard-card-value',
   element('strong','',has?kwh(today):'--'),
   element('span','dashboard-card-unit',has?'kWh 今日':'')));
  if(typeof energy?.month==='number')card.append(element('p','dashboard-energy-sub',`本月 ${kwh(energy.month)} kWh`));
- if(devices.length){
-  const list=element('div','dashboard-energy-list');
+ if(list){
   for(const device of devices.slice(0,6)){
    const row=element(onOpen?'button':'div',`dashboard-energy-row${onOpen?' dashboard-energy-row-link':''}`);
    if(onOpen)(row as HTMLButtonElement).type='button';
@@ -240,11 +315,11 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
   }
   card.append(list);
  }
- card.append(sparkline(energy?.days??[]));
+ card.append(sparkline(energy?.days??[],' kWh'));
  return card;
 }
 
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater}
 export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void}
 
 let sheet:HTMLElement|undefined;
@@ -344,7 +419,8 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  section.append(overview);
  const grid=element('div','dashboard-grid');
  for(const key of ['temperature','humidity','energy','water'] as const){
-  grid.append(key==='energy'?energyCard(model.energy,options.onOpenDevice):metricCard(key,model.points));
+  if(key==='energy'){grid.append(energyCard(model.energy,options.onOpenDevice));continue;}
+  grid.append(key==='water'?waterCard(model.points,model.water):metricCard(key,model.points));
  }
  section.append(grid);
  return section;
