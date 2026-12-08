@@ -85,6 +85,7 @@ export interface RouterReport {
   cpuLoad:number|null;cpuHz:string|null;cpuCore:number|null;temperature:number|null;
   clientCount:number|null;nodes:RouterNode[];warnings:string[];
 }
+export interface RouterRates {did:string;fetchedAt:number;uploadBps:number|null;downloadBps:number|null}
 export interface HomeCardReport {homeId:string;generation:number;cards:HomeCardEntry[];statuses?:HomeCardStatus[];presentations?:HomeCardPresentation[]}
 export interface HomeCardResult {verified:boolean;message:string;card:HomeCardEntry|null;status?:HomeCardStatus|null;actual:HomeCardIntent|null}
 export interface SwitchGroupResult {readback?:boolean;homeId:string;requestId:string;sequence:number;target:boolean;card:HomeCardEntry;failed:string[]}

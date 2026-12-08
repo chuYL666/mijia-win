@@ -8,11 +8,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub fn supported(device: &Device) -> bool {
-    device.split_route.is_none()
-        && matches!(
-            device.model.as_str(),
-            "xiaomi.wifispeaker.s12" | "xiaomi.wifispeaker.l05c" | "xiaomi.wifispeaker.lx06"
-        )
+    // 小爱音箱全系共用 ubus `mediaplayer`；型号差异只影响云端是否回详情，
+    // 取不到时 parse 会返回可重试错误，不会伪造曲目。
+    device.split_route.is_none() && device.model.starts_with("xiaomi.wifispeaker.")
 }
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
@@ -182,6 +180,23 @@ mod tests {
     use serde_json::json;
     fn device() -> Device {
         serde_json::from_value(json!({"did":"fixture","model":"xiaomi.wifispeaker.l05c","name":"音箱","online":true,"roomId":"r","roomName":"房间"})).unwrap()
+    }
+    #[test]
+    fn every_xiaomi_speaker_is_eligible_and_other_models_are_rejected() {
+        let mut device = device();
+        for model in [
+            "xiaomi.wifispeaker.l05c",
+            "xiaomi.wifispeaker.x08a",
+            "xiaomi.wifispeaker.lx04",
+            "xiaomi.wifispeaker.m01a",
+        ] {
+            device.model = model.into();
+            assert!(supported(&device), "{model}");
+        }
+        for model in ["midjd8.washer.42", "xiaomi.wifispeaker", "other.speaker.device"] {
+            device.model = model.into();
+            assert!(!supported(&device), "{model}");
+        }
     }
     #[test]
     fn player_commands_keep_zero_and_never_target_microphone() {

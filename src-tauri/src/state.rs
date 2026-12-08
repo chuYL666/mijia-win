@@ -899,6 +899,40 @@ impl AppState {
         self.handle(&cloud, result).await
     }
 
+    pub async fn router_rates(
+        &self,
+        home_id: String,
+        generation: u64,
+        did: String,
+    ) -> Result<crate::router::Rates> {
+        let (cloud, device, revision) = {
+            let inner = self.inner.lock().await;
+            inner.check(&home_id, generation)?;
+            let device = inner
+                .devices
+                .iter()
+                .find(|d| d.did == did)
+                .cloned()
+                .ok_or_else(AppError::stale)?;
+            (
+                inner.cloud.as_ref().ok_or_else(AppError::auth)?.clone(),
+                device,
+                inner.state_revision,
+            )
+        };
+        let result = crate::router::rates(&cloud, &device).await;
+        {
+            let inner = self.inner.lock().await;
+            inner.check(&home_id, generation)?;
+            if inner.state_revision != revision
+                || !inner.cloud.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cloud))
+            {
+                return Err(AppError::stale());
+            }
+        }
+        self.handle(&cloud, result).await
+    }
+
     pub async fn home_cards(
         &self,
         home_id: String,

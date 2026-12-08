@@ -1,8 +1,8 @@
 import './speaker-page.css';
-import {audioBindings,speakerMetadataSupported,type SpeakerState} from '../speaker';
+import {audioBindings,speakerMetadataSupported,speakerPlayback,speakerProgress,speakerStatusLabel,type SpeakerState} from '../speaker';
 import {readOnlyCategory} from '../device-capabilities';
 import {numericValue} from '../panel-layout';
-import type {IconName} from '../icons';
+import {officialIcon,type IconName} from '../icons';
 import type {DevicePanel,Json,Property} from '../types';
 import {button,element} from './dom';
 import {renderControl,type ControlEnvironment} from './controls';
@@ -31,6 +31,7 @@ export function speakerPage(p:Props):HTMLElement {
  if(privatePlayer)p.state.seedPanel(p.panel);
  const bindings=audioBindings(p.device,p.panel);
  const busy=p.busy||p.cached,readOnly=!!p.device.sharedReadOnly||readOnlyCategory(p.panel.specType);
+ const now=privatePlayer?nowPlayingPanel(p.state.report):undefined;
  const controls=element('div','device-card-stack');
  if(bindings.volume){
    const raw=bindings.volume;
@@ -68,9 +69,36 @@ export function speakerPage(p:Props):HTMLElement {
  const page=element('section','device-page page-speaker',
    element('header','device-page-header',back,element('div','device-page-title',element('h2','',p.device.name))),
    element('div','device-page-scroll device-controls-region',
-     element('div','category-product',p.artwork(),element('h1','',p.device.name)),controls));
+     element('div','category-product',p.artwork(),element('h1','',p.device.name)),...(now?[now]:[]),controls));
  page.dataset.presentationTemplate='speaker';
  return deviceSurfaces(element('div','device-stage',page));
+}
+
+/** 播放内容只来自云端曲目详情：没有可信状态时整块不渲染，不占位也不猜。 */
+function nowPlayingPanel(report:Parameters<typeof speakerPlayback>[0]):HTMLElement|undefined{
+ const playback=speakerPlayback(report);
+ const title=report?.title?.trim()||report?.artist?.trim();
+ if(playback==='unknown'&&!title)return;
+ const cover=report?.cover;
+ const art=element('div','speaker-now-cover');
+ if(cover){const image=new Image();image.src=cover;image.alt='';image.loading='lazy';image.referrerPolicy='no-referrer';art.append(image);}
+ else art.append(officialIcon('music'));
+ const text=element('div','speaker-now-text',
+   element('p','speaker-now-title',title??'未在播放'),
+   report?.title?.trim()&&report?.artist?.trim()?element('p','speaker-now-artist',report.artist.trim()):undefined);
+ const state=element('span','speaker-now-state',speakerStatusLabel(playback));
+ state.dataset.playback=playback;
+ const panel=element('div','speaker-now',element('div','speaker-now-head',art,text,state));
+ panel.dataset.playback=playback;
+ const progress=speakerProgress(report);
+ if(progress){
+   const fill=element('i','speaker-now-fill');
+   fill.style.width=`${progress.percent}%`;
+   panel.dataset.progress=`${progress.percent}`;
+   panel.append(element('div','speaker-now-timeline',element('span','speaker-now-bar',fill),
+     element('span','speaker-now-time',`${progress.elapsed} / ${progress.total}`)));
+ }
+ return panel;
 }
 
 function playbackControl(p:Props,bindings:ReturnType<typeof audioBindings>,disabled:boolean):HTMLButtonElement|undefined{

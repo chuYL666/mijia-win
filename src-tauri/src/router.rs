@@ -155,6 +155,45 @@ fn accept_optional(result: Result<Value>) -> Result<Option<Value>> {
     }
 }
 
+/// WAN 速率只需要 device_list 这一个接口，首页每秒级刷新不必拉全量状态。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rates {
+    pub did: String,
+    pub fetched_at: u64,
+    pub upload_bps: Option<u64>,
+    pub download_bps: Option<u64>,
+}
+pub async fn rates(cloud: &Cloud, device: &Device) -> Result<Rates> {
+    let id = gateway_id(device)?;
+    if !device.online {
+        return Err(AppError::new("offline", "路由器已离线。", false));
+    }
+    let traffic = cloud
+        .request_router_read(
+            CLIENTS,
+            json!({"method":"GET","params":{"deviceId":id,"routerID":id,"locale":"zh_CN","v":"2","refresh":"1"}}),
+            &device.model,
+        )
+        .await?;
+    success(&traffic)?;
+    let upload_bps = integer(&traffic["wanTX"]);
+    let download_bps = integer(&traffic["wanRX"]);
+    if upload_bps.is_none() && download_bps.is_none() {
+        return Err(AppError::new(
+            "routerGateway",
+            "路由器暂未上报实时速率。",
+            true,
+        ));
+    }
+    Ok(Rates {
+        did: device.did.clone(),
+        fetched_at: epoch_secs(),
+        upload_bps,
+        download_bps,
+    })
+}
+
 pub async fn load(cloud: &Cloud, device: &Device) -> Result<RouterReport> {
     let id = gateway_id(device)?;
     if !device.online {

@@ -9,7 +9,44 @@ export interface SpeakerPlayer {
  title:string|null;artist:string|null;cover:string|null;
  position:number|null;duration:number|null;volume:number|null;
 }
-export function speakerMetadataSupported(model:string):boolean{return ['xiaomi.wifispeaker.s12','xiaomi.wifispeaker.l05c','xiaomi.wifispeaker.lx06'].includes(model)}
+/** 小爱音箱全系共用 ubus `mediaplayer`，型号不同只影响能否取到详情，
+ *  取不到就按未知处理，不会伪造曲目。 */
+export function speakerMetadataSupported(model:string):boolean{return /^xiaomi\.wifispeaker\./.test(model)}
+export type SpeakerPlayback='playing'|'paused'|'idle'|'unknown';
+/** 播放状态只有 status 与 hasSong 两个可信来源，未知不当作空闲。 */
+export function speakerPlayback(report:SpeakerPlayer|undefined):SpeakerPlayback{
+ if(!report)return 'unknown';
+ if(report.status===1)return 'playing';
+ if(report.status===2)return report.hasSong?'paused':'idle';
+ if(report.status===0)return 'idle';
+ return 'unknown';
+}
+export function speakerStatusLabel(playback:SpeakerPlayback):string{
+ return playback==='playing'?'播放中':playback==='paused'?'已暂停':playback==='idle'?'未在播放':'读取中';
+}
+/** 曲目文本只由云端返回的 title/artist 组成，缺字段就不补。 */
+export function speakerNowPlaying(report:SpeakerPlayer|undefined):string|undefined{
+ if(!report||!report.hasSong)return;
+ const title=report.title?.trim(),artist=report.artist?.trim();
+ if(!title&&!artist)return;
+ return [title,artist].filter(Boolean).join(' · ');
+}
+/** position/duration 以毫秒下发，越界的读数直接丢弃。 */
+export function speakerClock(value:number|null|undefined):string|undefined{
+ if(typeof value!=='number'||!Number.isFinite(value)||value<0)return;
+ const total=Math.floor(value/1000),minutes=Math.floor(total/60),seconds=total%60;
+ if(minutes>599)return;
+ return `${minutes}:${String(seconds).padStart(2,'0')}`;
+}
+export function speakerProgress(report:SpeakerPlayer|undefined):{percent:number;elapsed:string;total:string}|undefined{
+ if(!report||report.status!==1||!report.hasSong)return;
+ const {position,duration}=report;
+ if(typeof position!=='number'||typeof duration!=='number'||!Number.isFinite(position)||!Number.isFinite(duration))return;
+ if(duration<=0||position<0||position>duration*1.2)return;
+ const elapsed=speakerClock(position),total=speakerClock(duration);
+ if(!elapsed||!total)return;
+ return {percent:Math.min(100,Math.round(position/duration*1000)/10),elapsed,total};
+}
 const audioCategories=new Set(['speaker','ble-speaker','radio','robot','story-machine','audio-video-amplifier']);
 const audioModelTypes=new Set(['wifispeaker','btspker','radio','robot','mistory','mistudy','avamp']);
 export function audioDetailEligible(device:Pick<Device,'model'|'specType'>,panel?:DevicePanel):boolean {

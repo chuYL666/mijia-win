@@ -33,6 +33,14 @@
 .device-card-label { min-width: 0; }
 .device-card h3 { color:inherit; font-size: 16px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-room { margin-top: 2px; color:var(--text-secondary,#8c959c); font-size: 12px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 音箱正在播放时副标题带一个状态点和语义色；暂停用警示色，其余保持次要色。 */
+.device-card[data-playback="playing"] .device-room,
+.device-card[data-playback="paused"] .device-room { display:flex; align-items:center; gap:5px; }
+.device-card[data-playback="playing"] .device-room::before,
+.device-card[data-playback="paused"] .device-room::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.device-card[data-playback="playing"] .device-room { color:var(--status-success,#20845d); }
+.device-card[data-playback="paused"] .device-room { color:var(--status-warning,#987633); }
+.device-card[data-playback="playing"] .device-status .status-dot { background:var(--status-success,#18b69b); }
 /* Use this card's own width AND height. A wide, shallow card must not inherit
    large type from the window width. Its outer aspect ratio supplies both axes. */
 .device-card h3 { font-size:clamp(13px,min(8.5cqw,14cqh),24px); }

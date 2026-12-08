@@ -810,6 +810,16 @@ mod desktop {
     }
 
     #[tauri::command]
+    async fn router_rates(
+        state: tauri::State<'_, AppState>,
+        home_id: String,
+        generation: u64,
+        did: String,
+    ) -> Result<crate::router::Rates> {
+        state.router_rates(home_id, generation, did).await
+    }
+
+    #[tauri::command]
     async fn change_home_card(
         state: tauri::State<'_, AppState>,
         home_id: String,
@@ -1539,6 +1549,7 @@ mod desktop {
                 home_scenes,
                 run_home_scene,
                 router_overview,
+                router_rates,
                 change_home_card,
                 confirm_home_card,
                 device_panel,

@@ -1,5 +1,5 @@
 import {expect,it,vi} from 'vitest';
-import {audioBindings,audioDetailEligible,playbackActive,playbackBinding,playerPresentation,speakerMetadataSupported,SpeakerState,type SpeakerPlayer} from './speaker';
+import {audioBindings,audioDetailEligible,playbackActive,playbackBinding,playerPresentation,speakerMetadataSupported,speakerNowPlaying,speakerPlayback,speakerProgress,speakerStatusLabel,speakerClock,SpeakerState,type SpeakerPlayer} from './speaker';
 import type {Device,DevicePanel,Property,Service} from './types';
 const data:SpeakerPlayer={did:'fixture',model:'xiaomi.wifispeaker.l05c',fetchedAt:1,status:2,hasSong:true,title:null,artist:null,cover:null,position:0,duration:25,volume:20};
 it('paused background songs retain the player while confirmed idle uses the empty card',()=>{
@@ -8,6 +8,30 @@ it('paused background songs retain the player while confirmed idle uses the empt
  expect(playerPresentation({...data,hasSong:false})).toBe('unknown');expect(playerPresentation(undefined)).toBe('loading');
 });
 it('does not expose the private music protocol based only on category',()=>{expect(speakerMetadataSupported(data.model)).toBe(true);expect(speakerMetadataSupported('other.speaker.device')).toBe(false)});
+it('labels only verifiable playback states and never turns unknown into idle',()=>{
+ expect(speakerPlayback(undefined)).toBe('unknown');expect(speakerStatusLabel('unknown')).toBe('读取中');
+ expect(speakerPlayback({...data,status:1,hasSong:false})).toBe('playing');
+ expect(speakerPlayback({...data,status:2,hasSong:true})).toBe('paused');
+ expect(speakerPlayback({...data,status:2,hasSong:false})).toBe('idle');
+ expect(speakerPlayback({...data,status:0,hasSong:false})).toBe('idle');
+ expect(speakerPlayback({...data,status:null,hasSong:true})).toBe('unknown');
+ expect(speakerStatusLabel('playing')).toBe('播放中');expect(speakerStatusLabel('paused')).toBe('已暂停');
+});
+it('joins only the title and artist the cloud returned',()=>{
+ expect(speakerNowPlaying({...data,title:'夜的第七章',artist:'周杰伦'})).toBe('夜的第七章 · 周杰伦');
+ expect(speakerNowPlaying({...data,title:'夜的第七章',artist:''})).toBe('夜的第七章');
+ expect(speakerNowPlaying({...data,title:'   ',artist:null})).toBeUndefined();
+ expect(speakerNowPlaying({...data,hasSong:false,title:'旧歌'})).toBeUndefined();
+});
+it('formats a track clock and rejects impossible positions',()=>{
+ expect(speakerClock(0)).toBe('0:00');expect(speakerClock(255512)).toBe('4:15');expect(speakerClock(3599999)).toBe('59:59');
+ for(const value of [undefined,null,-1,Number.NaN,Number.POSITIVE_INFINITY])expect(speakerClock(value as number|undefined)).toBeUndefined();
+ expect(speakerProgress({...data,status:1,hasSong:true,position:127756,duration:255512}))
+   .toEqual({percent:50,elapsed:'2:07',total:'4:15'});
+ expect(speakerProgress({...data,status:2,hasSong:true,position:10,duration:100})).toBeUndefined();
+ expect(speakerProgress({...data,status:1,hasSong:true,position:500,duration:0})).toBeUndefined();
+ expect(speakerProgress({...data,status:1,hasSong:true,position:400,duration:100})).toBeUndefined();
+});
 it('reads playing and paused codes from the same service that publishes its playback commands',()=>{
  const device:Device={did:'s',model:'speaker.fixture',name:'音箱',online:true,roomId:'',roomName:''};
  const property:Property={siid:3,piid:7,name:'playing-state',description:'',access:['read'],format:'uint8',

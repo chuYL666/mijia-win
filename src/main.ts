@@ -44,7 +44,7 @@ import {dailyActionLabel,dailyPanel,desktopActionShortcut} from './daily-scope';
 import { capabilityCategory,resolveDeviceCapabilities,hasCapabilityCategory,validChoices } from './device-capabilities';
 import { renderCategoryPage } from './ui/category-page';
 import {speakerPage} from './ui/speaker-page';
-import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,SpeakerState} from './speaker';
+import {audioBindings,audioDetailEligible,playbackBinding,speakerMetadataSupported,speakerNowPlaying,speakerPlayback,speakerStatusLabel,SpeakerState,type SpeakerPlayer} from './speaker';
 import {BathHeaterState,bathHeaterModel} from './bath-heater';
 import {bathHeaterPage} from './ui/bath-heater-page';
 import {bathroomBattery,bathroomCategory,bathroomTemperature,type BathroomCommand} from './bathroom';
@@ -550,6 +550,15 @@ export class App {
   private monitorMinimized=false;
   private monitorOpening=false;
   private monitorCardSignature='';
+  // 首页音箱卡片只缓存云端确认过的播放详情，失败即丢弃，不回填旧曲目。
+  private speakerCards=new Map<string,{at:number;player:SpeakerPlayer}>();
+  // 连续三次取不到详情就停止轮询该设备，避免对不支持 ubus 的音箱反复发请求。
+  private speakerFailures=new Map<string,number>();
+  private speakerCardTimer?:ReturnType<typeof setInterval>;
+  // 路由器网速常显：首页每 6 秒只读 device_list 一个接口，失败保留上次读数。
+  private routerCards=new Map<string,{at:number;down:number|null;up:number|null}>();
+  private routerFailures=new Map<string,number>();
+  private routerCardTimer?:ReturnType<typeof setInterval>;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
   private preferences = new PreferenceOperations(change => {
@@ -617,7 +626,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -645,6 +654,10 @@ export class App {
       void invoke<ResourceState>('desktop_resource_snapshot').then(state=>this.acceptResourceState(state)).catch(()=>{});
       void showAppUpdateResult();
       this.scheduleUpdateCheck();
+      this.startSpeakerCardPolling();
+      this.startRouterCardPolling();
+      void this.pollSpeakerCards();
+      void this.pollRouterCards();
     }
     document.addEventListener('click',event=>{if(this.startupIntent==='pending'&&this.session?.loggedIn&&(event.target as Element)?.closest('.home-topbar,.room-tabs,.settings-page,.device-card'))this.startupIntent='cancelled';},{capture:true,signal:this.lifetime.signal});
     document.addEventListener('click',()=>{this.motionFromInteraction=true;queueMicrotask(()=>{this.motionFromInteraction=false;});},{capture:true,signal:this.lifetime.signal});
@@ -955,7 +968,7 @@ export class App {
     if(userChoice&&session?.loggedIn)this.pendingHomeChoice={session,homeId};
     else if(this.pendingHomeChoice?.session!==session||this.pendingHomeChoice?.homeId!==homeId)this.pendingHomeChoice=undefined;
     if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
-    this.widgetIntents.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
+    this.widgetIntents.clear();this.speakerCards.clear();this.speakerFailures.clear();this.routerCards.clear();this.routerFailures.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
     this.resetLocalView(); this.homeContentLoading = true; this.homeScrollTop=0;
     this.homeError = undefined; this.roomId = '*'; this.clearPanel(); this.render();
     try {
@@ -973,6 +986,8 @@ export class App {
       if(this.preferences.view?.splitSwitches&&snapshot.devices.some(device=>device.controlServiceId!=null))await this.loadHomeCards();
       if(epoch!==this.homeEpoch||this.selectedHomeId!==homeId)return;
       this.homeContentLoading = false; this.homeBusy = false; this.render();
+      void this.pollSpeakerCards();
+      void this.pollRouterCards();
       void this.refreshVisibleState();
       this.scheduleHomeRefresh(); await this.maybeStartupMonitor();
     } catch (error) {
@@ -1491,19 +1506,41 @@ export class App {
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;
-    if(!report||report.did!==did)return;
-    const down=routerRateText(report.downloadBps),up=routerRateText(report.uploadBps);
+    const cached=report?.did===did?{down:report.downloadBps,up:report.uploadBps}:this.routerCards.get(did);
+    if(!cached)return;
+    const down=routerRateText(cached.down),up=routerRateText(cached.up);
     if(!down&&!up)return;
     return [down?`下载 ${down}`:'',up?`上传 ${up}`:''].filter(Boolean).join(' · ');
   }
-  /** 速率每 10 秒变一次，只改副标题文字，避免整张卡片重绘闪一下。 */
+  /** 速率每 6 秒变一次，只改副标题文字，避免整张卡片重绘闪一下。 */
   private patchRouterRates():void{
-    const report=this.router.report;if(!report)return;
-    const caption=this.routerRateCaption(report.did);if(!caption)return;
     for(const card of this.root.querySelectorAll<HTMLElement>('.home-screen .device-card')){
-      if(card.dataset.deviceId!==report.did)continue;
+      const did=card.dataset.deviceId;if(!did)continue;
+      const caption=this.routerRateCaption(did);if(!caption)continue;
       const room=card.querySelector<HTMLElement>('.device-room');
       if(room&&room.textContent!==caption)room.textContent=caption;
+    }
+  }
+  private startRouterCardPolling():void{
+    if(this.routerCardTimer)clearInterval(this.routerCardTimer);
+    this.routerCardTimer=setInterval(()=>{void this.pollRouterCards();},6000);
+  }
+  private async pollRouterCards():Promise<void>{
+    const snapshot=this.snapshot;
+    if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
+    if(document.visibilityState==='hidden')return;
+    const device=this.filteredDevices().find(entry=>entry.online&&!entry.sharedReadOnly&&routerPageEligible(entry)&&(this.routerFailures.get(entry.did)??0)<3);
+    if(!device)return;
+    try{
+      const rates=await this.transport.routerRates({homeId:snapshot.homeId,generation:snapshot.generation,did:device.did});
+      this.routerFailures.delete(device.did);
+      const previous=this.routerCards.get(device.did);
+      if(!previous||previous.down!==rates.downloadBps||previous.up!==rates.uploadBps){
+        this.routerCards.set(device.did,{at:Date.now(),down:rates.downloadBps,up:rates.uploadBps});
+        this.patchRouterRates();
+      }
+    }catch{
+      this.routerFailures.set(device.did,(this.routerFailures.get(device.did)??0)+1);
     }
   }
   private monitorCardActive():boolean{
@@ -1658,9 +1695,61 @@ export class App {
     }
   }
 
+  /** 音箱卡片的播放状态只取云端已确认的详情；没有报告就不加颜色。 */
+  private speakerPlaybackFor(device:Device):ReturnType<typeof speakerPlayback>|undefined{
+    if(!speakerMetadataSupported(device.model))return;
+    const cached=this.speakerCards.get(device.did);
+    return cached?speakerPlayback(cached.player):undefined;
+  }
+  private speakerCardCaption(device:Device):string|undefined{
+    const playback=this.speakerPlaybackFor(device);
+    if(!playback||playback==='unknown')return;
+    const room=device.roomName||this.currentHome()?.rooms.find(entry=>entry.id===device.roomId)?.name||'未分配房间';
+    const title=speakerNowPlaying(this.speakerCards.get(device.did)?.player);
+    const state=playback==='playing'?(title?`正在播放 · ${title}`:'正在播放'):playback==='paused'?(title?`已暂停 · ${title}`:'已暂停'):speakerStatusLabel(playback);
+    return `${room} | ${state}`;
+  }
+  private patchSpeakerCards():void{
+    const devices=this.filteredDevices();
+    for(const card of this.root.querySelectorAll<HTMLElement>('.home-screen .device-card[data-speaker]')){
+      const did=card.dataset.deviceId,device=did?devices.find(entry=>entry.did===did):undefined;
+      if(!device)continue;
+      const caption=this.deviceCardCaption(device),target=card.querySelector<HTMLElement>('.device-room');
+      if(target&&target.textContent!==caption)target.textContent=caption;
+      const playback=this.speakerPlaybackFor(device);
+      if(playback&&playback!=='unknown')card.dataset.playback=playback;else delete card.dataset.playback;
+    }
+  }
+  /** 首页停留时每 20 秒读一次音箱详情，离开首页/隐藏窗口即跳过。 */
+  private startSpeakerCardPolling():void{
+    if(this.speakerCardTimer)clearInterval(this.speakerCardTimer);
+    this.speakerCardTimer=setInterval(()=>{void this.pollSpeakerCards();},20000);
+  }
+  private async pollSpeakerCards():Promise<void>{
+    const snapshot=this.snapshot;
+    if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
+    if(document.visibilityState==='hidden')return;
+    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&speakerMetadataSupported(device.model)&&(this.speakerFailures.get(device.did)??0)<3).slice(0,2);
+    if(!devices.length)return;
+    let changed=false;
+    await Promise.all(devices.map(async device=>{
+      try{
+        const player=await this.transport.speakerPlayer({homeId:snapshot.homeId,generation:snapshot.generation,did:device.did});
+        this.speakerFailures.delete(device.did);
+        const previous=this.speakerCards.get(device.did);
+        if(!previous||JSON.stringify(previous.player)!==JSON.stringify(player)){this.speakerCards.set(device.did,{at:Date.now(),player});changed=true;}
+      }catch{
+        this.speakerFailures.set(device.did,(this.speakerFailures.get(device.did)??0)+1);
+        if(this.speakerCards.delete(device.did))changed=true;
+      }
+    }));
+    if(changed)this.patchSpeakerCards();
+  }
   private deviceCardCaption(device:Device):string {
     const rates=this.routerRateCaption(device.did);
     if(rates)return rates;
+    const playing=this.speakerCardCaption(device);
+    if(playing)return playing;
     const status=this.homeCards?.statuses?.find(s=>s.did===device.did),intents:DisplayIntent[]=this.cardPropertyIntents(device.did);
     const template=this.templateCards?.sessions.get(device.did);
     intents.push(...this.switchGroups?.get(device.did)?.displayIntents??[],...template?.confirmedCaption(status?.revision)??[],...template?.displayIntents??[]);
@@ -1683,6 +1772,11 @@ export class App {
     };
     const session=this.templateSession(device);
     const card=deviceCardView({size:this.visibleCardSize(device.did),device,shortcut,pending:!!this.homeCardOps.get(device.did)?.pending,artwork:this.deviceArtwork(device),caption:this.deviceCardCaption(device),selected:this.context?.did===device.did,open,activate:intent=>this.activateHomeCard(device,intent),presentation:session?.presentation,activateControl:(id,value)=>{if(!this.arrangement&&!this.drag.active)session?.write(id,value);}});
+    if(speakerMetadataSupported(device.model)){
+      card.dataset.speaker='true';
+      const playback=this.speakerPlaybackFor(device);
+      if(playback&&playback!=='unknown')card.dataset.playback=playback;
+    }
     this.trackCardPresentation(card);
     this.homeCardBindings.set(card,JSON.stringify(device));
     this.cardPress.bind(card,device.did);
