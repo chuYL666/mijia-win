@@ -935,15 +935,16 @@ fn compile_panel(
                         || op.get("set_value").is_some()
                 })
             {
-                return Ok(None);
+                // 这一组布局不合用就换下一组，别因为第一组不匹配就整台设备没有卡片。
+                continue;
             }
             if power_value(&primary, false).is_none() || power_value(&primary, true).is_none() {
-                return Ok(None);
+                continue;
             }
             ("power", primary.clone())
         } else if card_type == 3 && urn_name(urn) == Some("curtain") {
             if primary.name != "current-position" {
-                return Ok(None);
+                continue;
             }
             let target_key = ops.first().and_then(|op| op["set_prop"].as_str());
             if target_key.is_none()
@@ -965,16 +966,16 @@ fn compile_panel(
                         .flatten()
                 });
             let Some(target) = target else {
-                return Ok(None);
+                continue;
             };
             if target.name != "motor-control" {
-                return Ok(None);
+                continue;
             }
             if ["Open", "Close", "Pause"]
                 .iter()
                 .any(|value| enum_value(&target, value).is_none())
             {
-                return Ok(None);
+                continue;
             }
             // Only this audited pair of config expressions is understood.
             if ops.len() != 2
@@ -984,18 +985,18 @@ fn compile_panel(
                 || ops[1]["set_value"] != json!(["Close"])
                 || ops.iter().any(|op| op["stop_value"] != json!(["Pause"]))
             {
-                return Ok(None);
+                continue;
             }
             ("curtain", target)
         } else {
-            return Ok(None);
+            continue;
         };
         if !primary.access.iter().any(|a| a == "read")
             || !target.access.iter().any(|a| a == "write")
             || primary.unsupported_reason.is_some()
             || target.unsupported_reason.is_some()
         {
-            return Ok(None);
+            continue;
         }
         let mut dependencies = vec![];
         let mut unresolved_dependency = false;

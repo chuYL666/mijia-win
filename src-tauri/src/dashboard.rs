@@ -1,46 +1,47 @@
-//! 数据看板的云端历史：按指标在家庭内找一台带该属性的设备，读云端时序。
-//! 只读，不写云端，也不做任何插值。
+//! 数据看板的云端历史：温度、湿度、水质、体重与全屋用电统计。
+//! 只读云端，不写设备，也不做任何插值。
 use crate::{
     cloud::Cloud,
     error::Result,
     models::{epoch_secs, Device, DevicePanel, Property},
+    spec::SpecRepository,
 };
+use chrono::{Local, TimeZone};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use tokio::time::{timeout, Duration};
+
+/// 面板要靠云端 MIoT 描述才能定位 siid/piid，一次最多取这么多台，避免拖慢首页。
+const MAX_PANELS: usize = 8;
+/// 用电统计最多合并这么多台设备，够覆盖插座 + 空调伴侣 + 智能开关。
+const MAX_ENERGY: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Metric {
     Temperature,
     Humidity,
-    Power,
     Tds,
     Weight,
+    Water,
 }
 
 impl Metric {
     const ALL: [Metric; 5] = [
         Metric::Temperature,
         Metric::Humidity,
-        Metric::Power,
         Metric::Tds,
         Metric::Weight,
+        Metric::Water,
     ];
 
-    /// 设备型号粗筛，避免为每台设备都去拉一次 spec 面板。
-    fn maybe(self, spec_type: &str) -> bool {
-        let spec_type = spec_type.to_ascii_lowercase();
+    fn label(self) -> &'static str {
         match self {
-            Metric::Temperature | Metric::Humidity => {
-                spec_type.contains("sensor") || spec_type.contains("weather")
-            }
-            Metric::Power => spec_type.contains("outlet") || spec_type.contains("plug"),
-            Metric::Tds => {
-                spec_type.contains("water-purifier")
-                    || spec_type.contains("waterpuri")
-                    || spec_type.contains("filter")
-            }
-            Metric::Weight => spec_type.contains("scale") || spec_type.contains("body-fat"),
+            Metric::Temperature => "温度",
+            Metric::Humidity => "湿度",
+            Metric::Tds => "水质",
+            Metric::Weight => "体重",
+            Metric::Water => "用水量",
         }
     }
 }
@@ -51,15 +52,34 @@ pub struct Sample {
     pub value: f64,
 }
 
+/// 单台设备的用电量（kWh）。`today`/`yesterday` 取当天/前一天的日统计。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnergyUsage {
+    pub did: String,
+    pub name: String,
+    pub model: String,
+    pub today: Option<f64>,
+    pub yesterday: Option<f64>,
+    pub month: Option<f64>,
+}
+
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct History {
     pub fetched_at: u64,
     pub temperature: Vec<Sample>,
     pub humidity: Vec<Sample>,
-    pub power: Vec<Sample>,
     pub tds: Vec<Sample>,
     pub weight: Vec<Sample>,
+    /// 用水量（升）。
+    pub water: Vec<Sample>,
+    /// 全屋合计（今日 / 近 30 天），单位 kWh。
+    pub energy_today: Option<f64>,
+    pub energy_month: Option<f64>,
+    /// 近 14 天的全屋日用电量，用来画柱状趋势。
+    pub energy_days: Vec<Sample>,
+    pub energy: Vec<EnergyUsage>,
     pub warnings: Vec<String>,
 }
 
@@ -68,11 +88,19 @@ impl History {
         match metric {
             Metric::Temperature => &mut self.temperature,
             Metric::Humidity => &mut self.humidity,
-            Metric::Power => &mut self.power,
             Metric::Tds => &mut self.tds,
             Metric::Weight => &mut self.weight,
+            Metric::Water => &mut self.water,
         }
     }
+}
+
+fn round1(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
 }
 
 fn unit(property: &Property) -> String {
@@ -85,14 +113,23 @@ fn matches(metric: Metric, property: &Property) -> bool {
     {
         return false;
     }
+    let name = property.name.to_ascii_lowercase();
+    let unit = unit(property);
     match metric {
-        Metric::Temperature => property.name == "temperature" && unit(property) == "celsius",
-        Metric::Humidity => {
-            property.name == "relative-humidity" || (property.name == "humidity")
+        Metric::Temperature => {
+            name == "temperature"
+                && (unit.is_empty() || unit.contains("cels") || unit == "℃" || unit == "°c")
         }
-        Metric::Power => property.name == "electric-power" && unit(property) == "watt",
-        Metric::Tds => property.name.contains("tds"),
-        Metric::Weight => property.name == "weight",
+        Metric::Humidity => name.contains("humidity"),
+        Metric::Tds => name.contains("tds"),
+        Metric::Weight => name.contains("weight"),
+        // 净水器/水表把累计用水量放在 water-consumption 之类的属性里。
+        Metric::Water => {
+            name.contains("water")
+                && (name.contains("consumption")
+                    || name.contains("usage")
+                    || name.contains("volume"))
+        }
     }
 }
 
@@ -105,40 +142,162 @@ fn property<'a>(metric: Metric, panel: &'a DevicePanel) -> Option<&'a Property> 
         .find(|property| matches(metric, property))
 }
 
-fn value(raw: &Value) -> Option<f64> {
-    let number = match raw {
-        Value::Number(number) => number.as_f64()?,
-        Value::String(text) => text.trim().parse::<f64>().ok()?,
-        _ => return None,
-    };
-    number.is_finite().then_some(number)
+/// 云端的 `value` 是 `"[27.4]"` 这样的 JSON 字符串（或数字），两种都要认。
+fn number(raw: &Value) -> Option<f64> {
+    let value = match raw {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => {
+            let text = text.trim();
+            match text.parse::<f64>() {
+                Ok(value) => Some(value),
+                Err(_) => serde_json::from_str::<Value>(text)
+                    .ok()
+                    .as_ref()
+                    .and_then(number),
+            }
+        }
+        Value::Array(items) => items.first().and_then(number),
+        _ => None,
+    }?;
+    value.is_finite().then_some(value)
 }
 
-fn samples(rows: &[Value], metric: Metric) -> Vec<Sample> {
+fn samples(rows: &[Value]) -> Vec<Sample> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for row in rows {
         let Some(at) = row["time"].as_u64().or_else(|| row["timestamp"].as_u64()) else {
             continue;
         };
-        let Some(value) = value(&row["value"]) else {
+        let Some(value) = number(&row["value"]) else {
             continue;
         };
         // 体重秤会重复上报同一条记录，按时戳去重。
         if !seen.insert(at) {
             continue;
         }
-        let _ = metric;
         out.push(Sample { at, value });
     }
     out.sort_by_key(|sample| sample.at);
     out
 }
 
+/// 按属性键读历史；蓝牙 mesh 子设备的日志可能挂在网关 did 下，两种都试。
+async fn read(
+    cloud: &Cloud,
+    device: &Device,
+    owner: &str,
+    key: &str,
+    start: u64,
+    end: u64,
+) -> Vec<Sample> {
+    let mut dids = vec![device.did.as_str()];
+    if device.control_did() != device.did {
+        dids.push(device.control_did());
+    }
+    for did in dids {
+        let Ok(rows) = cloud
+            .history_page_for(did, &device.model, owner, key, start, end, 1000)
+            .await
+        else {
+            continue;
+        };
+        let points = samples(&rows);
+        if !points.is_empty() {
+            return points;
+        }
+    }
+    Vec::new()
+}
+
+/// 温湿度传感器常把记录写进 `historykey` 的区间汇总，属性键读不到时补这一路。
+async fn summary(
+    cloud: &Cloud,
+    device: &Device,
+    owner: &str,
+    metric: Metric,
+    start: u64,
+    end: u64,
+) -> Vec<Sample> {
+    let (low, high) = match metric {
+        Metric::Temperature => ("temperaturelow", "temperaturehigh"),
+        Metric::Humidity => ("lowHumidity", "highHumidity"),
+        _ => return Vec::new(),
+    };
+    let Ok(rows) = cloud
+        .history_page_for(&device.did, &device.model, owner, "historykey", start, end, 1000)
+        .await
+    else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for row in &rows {
+        let Some(at) = row["time"].as_u64() else {
+            continue;
+        };
+        if at < start || at > end || !seen.insert(at) {
+            continue;
+        }
+        let Some(text) = row["value"].as_str() else {
+            continue;
+        };
+        let Ok(data) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        let (Some(low), Some(high)) = (number(&data[low]), number(&data[high])) else {
+            continue;
+        };
+        if low > high {
+            continue;
+        }
+        out.push(Sample {
+            at,
+            value: round1((low + high) / 2.0),
+        });
+    }
+    out.sort_by_key(|sample| sample.at);
+    out
+}
+
+/// 有明确线索的设备优先，别把面板名额浪费在路由器、网关这类设备上。
+fn hint_rank(device: &Device) -> u8 {
+    let text = format!(
+        "{} {}",
+        device.model.to_ascii_lowercase(),
+        device.spec_type.as_deref().unwrap_or("").to_ascii_lowercase()
+    );
+    const HINTS: [&str; 10] = [
+        "sensor",
+        "weather",
+        "outlet",
+        "plug",
+        "purifier",
+        "filter",
+        "scale",
+        "body-fat",
+        "water",
+        "meter",
+    ];
+    if HINTS.iter().any(|hint| text.contains(hint)) {
+        0
+    } else {
+        1
+    }
+}
+
+fn local_midnight(day: chrono::NaiveDate) -> u64 {
+    Local
+        .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
+        .earliest()
+        .map(|time| time.timestamp().max(0) as u64)
+        .unwrap_or(0)
+}
+
 /// `hours` 由调用方限制在合理范围内；这里再夹一次，避免拼出超范围查询。
 pub async fn load(
     cloud: &Cloud,
-    specs: &crate::spec::SpecRepository,
+    specs: &SpecRepository,
     devices: &[Device],
     owner: &str,
     hours: u32,
@@ -150,57 +309,111 @@ pub async fn load(
         fetched_at: end,
         ..History::default()
     };
-    let candidates: Vec<&Device> = devices
+
+    let mut pool: Vec<&Device> = devices
         .iter()
-        .filter(|device| device.online && !device.shared_read_only && device.split_route.is_none())
+        .filter(|device| !device.shared_read_only && device.unsupported_reason.is_none())
         .collect();
+    pool.sort_by_key(|device| hint_rank(device));
+    pool.truncate(MAX_PANELS);
+    let mut panels: Vec<(&Device, DevicePanel)> = Vec::new();
+    for device in pool {
+        let Ok(Ok(panel)) = timeout(Duration::from_secs(4), specs.panel(device)).await else {
+            continue;
+        };
+        if panel.unsupported_reason.is_some() {
+            continue;
+        }
+        panels.push((device, panel));
+    }
+
     for metric in Metric::ALL {
-        // 每个指标最多试三台，够用又不至于把整个家庭的面板都拉一遍。
-        let mut tried = 0;
-        for device in &candidates {
-            if tried >= 3 {
-                break;
-            }
-            let spec_type = device.spec_type.as_deref().unwrap_or("");
-            if !metric.maybe(spec_type) {
-                continue;
-            }
-            tried += 1;
-            let Ok(panel) = specs.panel(device).await else {
-                continue;
-            };
-            let Some(property) = property(metric, &panel) else {
+        let mut filled = false;
+        for (device, panel) in &panels {
+            let Some(property) = property(metric, panel) else {
                 continue;
             };
             let key = format!("{}.{}", property.siid, property.piid);
-            let Ok(rows) = cloud
-                .history_page(device, owner, &key, start, end, 1000)
-                .await
-            else {
-                continue;
-            };
-            let points = samples(&rows, metric);
+            let mut points = read(cloud, device, owner, &key, start, end).await;
+            if points.is_empty() {
+                points = summary(cloud, device, owner, metric, start, end).await;
+            }
             if points.is_empty() {
                 continue;
             }
             *history.slot(metric) = points;
+            filled = true;
             break;
         }
-        if history.slot(metric).is_empty() {
+        if !filled {
             history
                 .warnings
-                .push(format!("{} 暂无云端历史", label(metric)));
+                .push(format!("{}：云端没有取到历史记录", metric.label()));
         }
     }
-    Ok(history)
-}
 
-fn label(metric: Metric) -> &'static str {
-    match metric {
-        Metric::Temperature => "温度",
-        Metric::Humidity => "湿度",
-        Metric::Power => "功率",
-        Metric::Tds => "水质",
-        Metric::Weight => "体重",
+    // 用电统计：把所有带计量服务的设备合并成一份，同时保留每台的分项。
+    let now = Local::now();
+    let today_start = local_midnight(now.date_naive());
+    let yesterday_start = today_start.saturating_sub(86400);
+    let month_start = today_start.saturating_sub(29 * 86400);
+    let mut day_totals: HashMap<u64, f64> = HashMap::new();
+    for (device, panel) in &panels {
+        if history.energy.len() >= MAX_ENERGY {
+            break;
+        }
+        let Ok(Ok(rows)) = timeout(
+            Duration::from_secs(8),
+            crate::energy::daily_usage(cloud, device, panel, month_start, end, 31),
+        )
+        .await
+        else {
+            continue;
+        };
+        if rows.is_empty() {
+            continue;
+        }
+        let pick = |from: u64, to: u64| {
+            rows.iter()
+                .find(|(at, _)| *at >= from && *at < to)
+                .map(|(_, value)| round3(*value))
+        };
+        let today = pick(today_start, end);
+        let yesterday = pick(yesterday_start, today_start);
+        let month = round3(rows.iter().map(|(_, value)| *value).sum());
+        for (at, value) in &rows {
+            *day_totals.entry(*at).or_default() += *value;
+        }
+        history.energy.push(EnergyUsage {
+            did: device.did.clone(),
+            name: device.name.clone(),
+            model: device.model.clone(),
+            today,
+            yesterday,
+            month: Some(month),
+        });
     }
+    history
+        .energy
+        .sort_by(|a, b| b.month.unwrap_or(0.0).total_cmp(&a.month.unwrap_or(0.0)));
+    let total = |values: Vec<f64>| {
+        (!values.is_empty()).then(|| round3(values.iter().sum::<f64>()))
+    };
+    history.energy_today = total(history.energy.iter().filter_map(|entry| entry.today).collect());
+    history.energy_month = total(history.energy.iter().filter_map(|entry| entry.month).collect());
+    let mut days: Vec<Sample> = day_totals
+        .into_iter()
+        .map(|(at, value)| Sample {
+            at,
+            value: round3(value),
+        })
+        .collect();
+    days.sort_by_key(|sample| sample.at);
+    history.energy_days = days.split_off(days.len().saturating_sub(14));
+    if history.energy.is_empty() {
+        history
+            .warnings
+            .push("用电统计：没有找到带电量计量的设备".into());
+    }
+    Ok(history)
 }

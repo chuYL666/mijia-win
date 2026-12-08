@@ -111,6 +111,11 @@ impl SpecRepository {
         // Shared public templates never retain the previous caller's identity.
         panel.did = device.did.clone();
         panel.model = device.model.clone();
+        // 设备清单里没有 spec_type 时（蓝牙 mesh 子设备常见），用注册表反查到的
+        // 类型补上；否则首页卡片会因为拿不到 URN 直接放弃这台设备。
+        if panel.spec_type.is_none() {
+            panel.spec_type = Some(typ.clone());
+        }
         panel.route_did = device
             .split_route
             .as_ref()

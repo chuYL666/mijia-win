@@ -669,6 +669,31 @@ impl Cloud {
         end: u64,
         limit: u16,
     ) -> Result<Vec<Value>> {
+        self.history_page_for(
+            device.control_did(),
+            &device.model,
+            owner_id,
+            key,
+            start,
+            end,
+            limit,
+        )
+        .await
+    }
+
+    /// Same endpoint, addressed by an explicit did. BLE mesh children may store
+    /// their log under either the sub-device or the gateway did, so read-only
+    /// callers try both without changing routing for control.
+    pub async fn history_page_for(
+        &self,
+        did: &str,
+        model: &str,
+        owner_id: &str,
+        key: &str,
+        start: u64,
+        end: u64,
+        limit: u16,
+    ) -> Result<Vec<Value>> {
         // Native month queries include the current month's future last day.
         // Public IPC accepts a validated calendar selection, never these bounds.
         if start >= end || end > crate::models::epoch_secs().saturating_add(32 * 86400 + 1800)
@@ -681,10 +706,10 @@ impl Cloud {
                 Method::POST,
                 "/user/get_user_device_data",
                 json!({
-                    "did":device.control_did(),"uid":owner_id,"key":key,"type":"prop",
+                    "did":did,"uid":owner_id,"key":key,"type":"prop",
                     "time_start":start,"time_end":end,"limit":limit
                 }),
-                Some(&device.model),
+                Some(model),
             )
             .await?;
         result.as_array().cloned().ok_or_else(AppError::protocol)

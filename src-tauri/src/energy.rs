@@ -11,8 +11,7 @@ use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, TimeZone};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub fn supported(device: &Device, panel: &DevicePanel) -> bool {
-    device.did == panel.did
+pub fn supported(device: &Device, panel: &DevicePanel) -> bool {    device.did == panel.did
         && device.model == panel.model
         && panel.unsupported_reason.is_none()
         && device.split_route.is_none()
@@ -90,6 +89,38 @@ fn scale(device: &Device, panel: &DevicePanel) -> Option<f64> {
             _ => None,
         },
     }
+}
+
+/// 数据看板用：把一台设备的日用电量按天读出来（单位已换算成 kWh）。
+/// 只认有 `power-consumption` 计量服务且换算系数已知的设备，读不到就跳过。
+pub(crate) async fn daily_usage(
+    cloud: &Cloud,
+    device: &Device,
+    panel: &DevicePanel,
+    start: u64,
+    end: u64,
+    limit: u32,
+) -> Result<Vec<(u64, f64)>> {
+    if device.model == "lumi.acpartner.mcn02" || panel.unsupported_reason.is_some() {
+        return Err(AppError::protocol());
+    }
+    let property = meter_property(panel, "power-consumption").ok_or_else(AppError::protocol)?;
+    let scale = scale(device, panel).ok_or_else(AppError::protocol)?;
+    let key = statistics_key(device, property);
+    let rows = cloud
+        .statistics(device, &key, "stat_day_v3", start, end, limit)
+        .await?;
+    let window = Window {
+        start,
+        end,
+        limit,
+        monthly: false,
+    };
+    let (points, _) = points(&rows, &window, scale);
+    Ok(points
+        .into_iter()
+        .map(|point| (point.time, point.value))
+        .collect())
 }
 
 fn statistics_key(device: &Device, prop: &crate::models::Property) -> String {

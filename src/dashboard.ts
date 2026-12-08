@@ -3,11 +3,13 @@ import {element} from './ui/dom';
 import type {Device,HomeCardStatus} from './types';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
-export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number}
-export type DashboardMetric='temperature'|'humidity'|'power'|'tds'|'weight';
-const METRICS:readonly DashboardMetric[]=['temperature','humidity','power','tds','weight'];
-const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重'};
-const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg'};
+export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
+export type DashboardMetric='temperature'|'humidity'|'power'|'tds'|'weight'|'water';
+/** 云端历史里存在的指标；功率卡已换成用电统计，不再单独取数。 */
+type HistoryMetric=Exclude<DashboardMetric,'power'>;
+const METRICS:readonly HistoryMetric[]=['temperature','humidity','tds','weight','water'];
+const FIELD_LABEL:Record<DashboardMetric,string>={temperature:'温度',humidity:'湿度',power:'功率',tds:'水质',weight:'体重',water:'用水量'};
+const FIELD_UNIT:Record<DashboardMetric,string>={temperature:'°C',humidity:'%',power:'W',tds:'ppm',weight:'kg',water:'L'};
 const STORAGE_KEY='mijia.desktop.dashboard.v1';
 /** 2 分钟一个采样点：切回首页立刻能看到当前值，趋势也不用等太久。 */
 const BUCKET=2*60*1000;
@@ -61,13 +63,19 @@ export function clearPoints(homeId:string):void{
 
 /** 后端按指标各返回一条云端时序（时间戳是秒）。 */
 export interface DashboardSample{at:number;value:number}
+export interface DashboardEnergyUsage{did:string;name:string;model:string;today?:number|null;yesterday?:number|null;month?:number|null}
 export interface DashboardHistory{
  fetchedAt:number;
  temperature:DashboardSample[];
  humidity:DashboardSample[];
- power:DashboardSample[];
  tds:DashboardSample[];
  weight:DashboardSample[];
+ water:DashboardSample[];
+ /** 全屋用电：今日 / 近 30 天合计（kWh）与每台设备分项。 */
+ energyToday?:number|null;
+ energyMonth?:number|null;
+ energyDays:DashboardSample[];
+ energy:DashboardEnergyUsage[];
  warnings:string[];
 }
 
@@ -90,7 +98,7 @@ export function mergeHistory(homeId:string,history:DashboardHistory,now=Date.now
   }
   for(const [at,values] of buckets){
    const total=values.reduce((sum,value)=>sum+value,0);
-   const value=metric==='power'?total:metric==='weight'?Math.max(...values):total/values.length;
+   const value=metric==='weight'||metric==='water'?Math.max(...values):total/values.length;
    byBucket.set(at,{...(byBucket.get(at)??{at}),[metric]:Math.round(value*10)/10});
   }
  }
@@ -103,7 +111,7 @@ export function mergeHistory(homeId:string,history:DashboardHistory,now=Date.now
  *  实时观测读失败时后端会退回云端缓存，这类字段 `live` 为 false 但值仍然真实，
  *  所以这里不再要求 live，否则整块看板会一直显示「--」。 */
 export function collectMetrics(statuses:HomeCardStatus[]|undefined):Omit<DashboardPoint,'at'>{
- const temperatures:number[]=[],humidities:number[]=[],powers:number[]=[],tds:number[]=[],weights:number[]=[];
+ const temperatures:number[]=[],humidities:number[]=[],powers:number[]=[],tds:number[]=[],weights:number[]=[],waters:number[]=[];
  for(const status of statuses??[]){
   for(const field of status.fields??[]){
    if(!valid(field.value))continue;
@@ -114,6 +122,7 @@ export function collectMetrics(statuses:HomeCardStatus[]|undefined):Omit<Dashboa
    else if(unit==='watt'||unit==='w')powers.push(field.value);
    else if(unit==='ppm')tds.push(field.value);
    else if(unit==='kg')weights.push(field.value);
+   else if(unit==='liter'||unit==='litre'||unit==='l')waters.push(field.value);
   }
  }
  const average=(values:number[])=>values.length?Math.round(values.reduce((sum,value)=>sum+value,0)/values.length*10)/10:undefined;
@@ -123,6 +132,7 @@ export function collectMetrics(statuses:HomeCardStatus[]|undefined):Omit<Dashboa
   power:powers.length?Math.round(powers.reduce((sum,value)=>sum+value,0)*10)/10:undefined,
   tds:average(tds),
   weight:weights.length?Math.round(Math.max(...weights)*10)/10:undefined,
+  water:waters.length?Math.round(Math.max(...waters)*10)/10:undefined,
  };
 }
 export function metricSeries(points:DashboardPoint[],metric:DashboardMetric,limit=24):number[]{
@@ -139,12 +149,21 @@ export function latestSample(points:DashboardPoint[],metric:DashboardMetric):{va
   if(valid(value))return {value,at:points[index].at};
  }
 }
+/** 设备分类只按型号/类型匹配，不做推测。 */
+function isLight(device:Device):boolean{return /\.light\.|\.light$|:light:/.test(`${device.model}:${device.specType??''}`);}
+function isAir(device:Device):boolean{return /air-conditioner|airconditioner|\.acpartner\./.test(`${device.specType??''}:${device.model}`);}
+function isPlug(device:Device):boolean{return /plug|outlet|socket/.test(`${device.model}:${device.specType??''}`);}
 /** 概览只统计账号里真实存在的设备，不做推测。 */
 export function overviewCounts(devices:Device[],monitorCount:number){
  const online=devices.filter(device=>device.online).length;
- const lights=devices.filter(device=>/\.light\.|\.light$|:light:/.test(`${device.model}:${device.specType??''}`)).length;
- const airs=devices.filter(device=>/air-conditioner|airconditioner|\.acpartner\./.test(`${device.specType??''}:${device.model}`)).length;
- return {online,total:devices.length,lights,airs,monitors:monitorCount};
+ return {
+  online,
+  total:devices.length,
+  lights:devices.filter(isLight).length,
+  airs:devices.filter(isAir).length,
+  plugs:devices.filter(isPlug).length,
+  monitors:monitorCount,
+ };
 }
 
 function sparkline(values:number[]):HTMLElement{
@@ -185,8 +204,90 @@ function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
  return card;
 }
 
-export interface DashboardModel{points:DashboardPoint[];counts:ReturnType<typeof overviewCounts>}
+/** 用电统计：全屋合计 + 每台设备分项。 */
+export interface DashboardEnergy{
+ devices:DashboardEnergyUsage[];
+ today?:number|null;
+ month?:number|null;
+ /** 近 14 天的全屋日用电量（kWh）。 */
+ days:number[];
+}
+
+function kwh(value:number):string{
+ if(!Number.isFinite(value))return '--';
+ if(value>=100)return value.toFixed(0);
+ if(value>=10)return value.toFixed(1);
+ return value.toFixed(2);
+}
+
+/** 用电统计卡：今日合计、本月合计、逐台分项和近 14 天柱状趋势。 */
+function energyCard(energy:DashboardEnergy|undefined):HTMLElement{
+ const card=element('article','dashboard-card dashboard-energy');
+ card.dataset.metric='energy';
+ const devices=energy?.devices??[];
+ card.append(element('header','dashboard-card-head',
+  element('span','dashboard-card-label','用电统计'),
+  element('span','dashboard-card-when',devices.length?`${devices.length} 台设备`:'暂无计量设备')));
+ const today=energy?.today;
+ const has=typeof today==='number';
+ card.append(element('p','dashboard-card-value',
+  element('strong','',has?kwh(today):'--'),
+  element('span','dashboard-card-unit',has?'kWh 今日':'')));
+ if(typeof energy?.month==='number')card.append(element('p','dashboard-energy-sub',`本月 ${kwh(energy.month)} kWh`));
+ if(devices.length){
+  const list=element('div','dashboard-energy-list');
+  for(const device of devices.slice(0,6)){
+   list.append(element('div','dashboard-energy-row',
+    element('span','dashboard-energy-name',device.name||device.model),
+    element('span','dashboard-energy-value',typeof device.today==='number'?`${kwh(device.today)} kWh`:'--')));
+  }
+  card.append(list);
+ }
+ card.append(sparkline(energy?.days??[]));
+ return card;
+}
+
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy}
 export interface DashboardOptions{onRefresh?:()=>void}
+
+let sheet:HTMLElement|undefined;
+/** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
+export function closeDeviceSheet():void{sheet?.remove();sheet=undefined;}
+
+function deviceSheet(title:string,devices:Device[]):void{
+ closeDeviceSheet();
+ const overlay=element('div','dashboard-sheet');
+ const panel=element('section','dashboard-sheet-panel');
+ panel.setAttribute('role','dialog');
+ panel.setAttribute('aria-label',title);
+ const close=element('button','dashboard-sheet-close','关闭');
+ close.type='button';
+ close.dataset.focusKey='dashboard-sheet-close';
+ panel.append(element('header','dashboard-sheet-head',
+  element('h3','dashboard-sheet-title',title),
+  element('span','dashboard-sheet-count',`${devices.length} 台`),
+  close));
+ const list=element('div','dashboard-sheet-list');
+ for(const device of devices){
+  const row=element('div','dashboard-sheet-row');
+  row.dataset.online=device.online?'true':'false';
+  row.append(element('span','dashboard-sheet-dot'));
+  row.append(element('div','dashboard-sheet-main',
+   element('span','dashboard-sheet-name',device.name||device.model),
+   element('span','dashboard-sheet-meta',[device.roomName,device.model].filter(Boolean).join(' · '))));
+  row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+  list.append(row);
+ }
+ if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
+ panel.append(list);
+ overlay.append(panel);
+ overlay.addEventListener('click',event=>{if(event.target===overlay)closeDeviceSheet();});
+ overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();closeDeviceSheet();}});
+ document.body.append(overlay);
+ sheet=overlay;
+ close.addEventListener('click',closeDeviceSheet);
+ close.focus();
+}
 
 function clock(at:number|undefined):string{
  if(!at)return '';
@@ -208,22 +309,37 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
   head.append(refresh);
  }
  section.append(head);
- const counts=model.counts;
+ const counts=overviewCounts(model.devices,model.monitors.length);
+ const onlineDevices=model.devices.filter(device=>device.online);
+ const lights=model.devices.filter(isLight);
+ const airs=model.devices.filter(isAir);
+ const plugs=model.devices.filter(isPlug);
  const overview=element('div','dashboard-overview');
- const chip=(label:string,value:string,extra?:string)=>{
-  const node=element('div','dashboard-chip',element('span','dashboard-chip-label',label),element('strong','',value));
+ // 有设备时整块可点，展开该类别的设备清单；没有设备就只是数字。
+ const chip=(label:string,value:string,extra:string,devices:Device[])=>{
+  const node=element(devices.length?'button':'div','dashboard-chip',
+   element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
+  if(devices.length){
+   (node as HTMLButtonElement).type='button';
+   node.dataset.focusKey=`dashboard-chip-${label}`;
+   node.title=`查看${label}列表`;
+   node.addEventListener('click',()=>deviceSheet(label,devices));
+  }
   return node;
  };
  overview.append(
-  chip('在线设备',String(counts.online),`/ ${counts.total} 台`),
-  chip('灯光',String(counts.lights),'台'),
-  chip('空调',String(counts.airs),'台'),
-  chip('监控',String(counts.monitors),'台'),
+  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,onlineDevices),
+  chip('灯光',String(counts.lights),'台',lights),
+  chip('空调',String(counts.airs),'台',airs),
+  chip('插座',String(counts.plugs),'台',plugs),
+  chip('监控',String(counts.monitors),'台',model.monitors),
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');
- for(const metric of METRICS)grid.append(metricCard(metric,model.points));
+ for(const key of ['temperature','humidity','energy','tds','weight','water'] as const){
+  grid.append(key==='energy'?energyCard(model.energy):metricCard(key,model.points));
+ }
  section.append(grid);
  return section;
 }

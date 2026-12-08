@@ -44,11 +44,11 @@ it('samples once per two minute bucket and keeps the newest values',()=>{
  // 对齐到桶边界，否则 base+1s 可能跨桶，用例会随运行时刻随机失败。
  const base=Math.floor(Date.now()/120_000)*120_000;
  appendPoint('home',{at:base,temperature:20},base);
- appendPoint('home',{at:base+1_000,temperature:21,power:5},base+1_000);
+ appendPoint('home',{at:base+1_000,temperature:21,water:5},base+1_000);
  const points=loadPoints('home');
  expect(points.length).toBe(1);
  expect(points[0].temperature).toBe(21);
- expect(points[0].power).toBe(5);
+ expect(points[0].water).toBe(5);
  appendPoint('home',{at:base+120_000,temperature:22},base+120_000);
  expect(loadPoints('home').map(point=>point.temperature)).toEqual([21,22]);
 });
@@ -73,7 +73,7 @@ it('merges cloud history into local two minute buckets',()=>{
   fetchedAt:secs(now),
   temperature:[{at:secs(now-240_000),value:20},{at:secs(now-240_000)+30,value:22}],
   humidity:[{at:secs(now-120_000),value:50}],
-  power:[],tds:[],weight:[],warnings:[],
+  tds:[],weight:[],water:[],energyToday:null,energyMonth:null,energyDays:[],energy:[],warnings:[],
  },now);
  expect(points.map(point=>point.at)).toEqual([now-240_000,now-120_000]);
  expect(points[0].temperature).toBe(21);
@@ -87,8 +87,9 @@ it('keeps local samples and takes the heaviest weight per bucket',()=>{
  const secs=(ms:number)=>Math.floor(ms/1000);
  const points=mergeHistory('home',{
   fetchedAt:secs(now),
-  temperature:[],humidity:[],power:[],tds:[],
+  temperature:[],humidity:[],tds:[],water:[],
   weight:[{at:secs(now),value:60.4},{at:secs(now)+40,value:61.2}],
+  energyToday:null,energyMonth:null,energyDays:[],energy:[],
   warnings:[],
  },now);
  expect(points.length).toBe(1);
@@ -108,5 +109,5 @@ it('counts only devices that actually exist',()=>{
   {did:'2',name:'空调',model:'xiaomi.aircondition.mt5',specType:'urn:miot-spec-v2:device:air-conditioner:0000A004:x:1',online:false},
   {did:'3',name:'插座',model:'cuco.plug.v3',specType:'urn:miot-spec-v2:device:outlet:0000A002:x:1',online:true},
  ] as unknown as Device[];
- expect(overviewCounts(devices,2)).toEqual({online:2,total:3,lights:1,airs:1,monitors:2});
+ expect(overviewCounts(devices,2)).toEqual({online:2,total:3,lights:1,airs:1,plugs:1,monitors:2});
 });

@@ -919,7 +919,8 @@ impl AppState {
             (cloud, inner.devices.clone(), owner)
         };
         let load = crate::dashboard::load(&cloud, &self.specs, &devices, &owner, hours);
-        let result = tokio::time::timeout(Duration::from_secs(25), load)
+        // 面板 + 历史 + 用电统计都是云端往返，留足 40 秒，别让首屏加载被误判超时。
+        let result = tokio::time::timeout(Duration::from_secs(40), load)
             .await
             .map_err(|_| AppError::new("network", "读取看板历史超时，请重试。", true))?;
         self.inner.lock().await.check(&home_id, generation)?;

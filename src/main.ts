@@ -66,7 +66,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,overviewCounts,type DashboardPoint} from './dashboard';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -562,11 +562,15 @@ export class App {
   private routerFailures=new Map<string,number>();
   private routerRetryAt=new Map<string,number>();
   private routerCardTimer?:ReturnType<typeof setInterval>;
-  // 数据看板：本地每 5 分钟采样一次，只存当前家庭，保留 7 天。
+  // 数据看板：本地每 2 分钟采样一次，只存当前家庭，保留 7 天。
   private dashboardPoints:DashboardPoint[]=[];
+  /** 云端用电统计：今日/本月合计、逐台分项与近 14 天趋势。 */
+  private dashboardEnergy?:DashboardEnergy;
   private dashboardTimer?:ReturnType<typeof setInterval>;
+  private dashboardHistoryTimer?:ReturnType<typeof setInterval>;
   /** 已经补过云端历史的家庭+世代，避免每次渲染都重拉。 */
   private dashboardHistoryFor?:string;
+  private dashboardHistoryLoading=false;
   private dashboardSampledAt=0;
   private preferencesLoading = false;
   private preferencesError: AppError | undefined;
@@ -637,7 +641,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer,this.dashboardHistoryTimer])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -991,6 +995,7 @@ export class App {
       if(this.pendingHomeChoice?.session===session&&this.pendingHomeChoice.homeId===homeId){rememberHome(session,homeId);this.pendingHomeChoice=undefined;}
       this.snapshot = snapshot;
       this.dashboardPoints = loadPoints(snapshot.homeId);
+      this.dashboardEnergy = undefined;
       this.dashboardHistoryFor = undefined;
       this.scenes.connect(snapshot);
       // Only inventory, task membership and local layout gate the first paint.
@@ -1541,36 +1546,51 @@ export class App {
    *  同桶内读数不变时 appendPoint 直接返回，不会反复写 localStorage。 */
   private startDashboardSampling():void{
     if(this.dashboardTimer)clearInterval(this.dashboardTimer);
+    if(this.dashboardHistoryTimer)clearInterval(this.dashboardHistoryTimer);
     this.sampleDashboard();
     this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
+    // 用电量是云端按天汇总的，隔 10 分钟重新取一次，今日合计才会跟着涨。
+    this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},10*60*1000);
     void this.loadDashboardHistory();
   }
   /** 本地采样只能攒「从今往后」的点，所以进首页时向云端补一次最近 24 小时，
-   *  按 2 分钟桶并进本地存储，趋势图立刻就有曲线。 */
-  private async loadDashboardHistory():Promise<void>{
+   *  按 2 分钟桶并进本地存储，趋势图立刻就有曲线。`force` 用于「立即刷新」。 */
+  private async loadDashboardHistory(force=false):Promise<void>{
     const snapshot=this.snapshot;
-    if(!snapshot||this.dashboardHistoryFor===`${snapshot.homeId}:${snapshot.generation}`)return;
+    if(!snapshot)return;
     const key=`${snapshot.homeId}:${snapshot.generation}`;
+    if(!force&&this.dashboardHistoryFor===key)return;
+    if(this.dashboardHistoryLoading)return;
     this.dashboardHistoryFor=key;
+    this.dashboardHistoryLoading=true;
     try{
       const history=await api.dashboardHistory(snapshot.homeId,snapshot.generation,24);
       if(this.disposed||this.snapshot?.homeId!==snapshot.homeId||this.snapshot.generation!==snapshot.generation)return;
       this.dashboardPoints=mergeHistory(snapshot.homeId,history);
+      this.dashboardEnergy={
+        devices:history.energy??[],
+        today:history.energyToday,
+        month:history.energyMonth,
+        days:(history.energyDays??[]).map(sample=>sample.value),
+      };
       this.patchDashboard();
     }catch{
       // 云端没有历史（或设备不支持）时保持本地采样，下次进首页再试。
       if(this.dashboardHistoryFor===key)this.dashboardHistoryFor=undefined;
+    }finally{
+      this.dashboardHistoryLoading=false;
     }
   }
-  /** 「立即刷新」：立刻采一次并只换看板节点。 */
+  /** 「立即刷新」：立刻采一次，并重新向云端要一遍历史和用电统计。 */
   private refreshDashboard():void{
     this.sampleDashboard();
     this.patchDashboard();
+    void this.loadDashboardHistory(true);
   }
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,counts:overviewCounts(snapshot.devices,this.monitorDevices().length)},{onRefresh:()=>this.refreshDashboard()});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy},{onRefresh:()=>this.refreshDashboard()});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;
