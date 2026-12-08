@@ -40,8 +40,8 @@ const MAX_ENERGY: usize = 6;
 /// 日统计是逐台云端查询，一次最多试这么多台，避免拖住看板加载。
 const MAX_ENERGY_TRIES: usize = 10;
 /// 用水统计同理：最多合并几台，最多试几台。
-const MAX_WATER: usize = 4;
-const MAX_WATER_TRIES: usize = 6;
+const MAX_WATER: usize = 6;
+const MAX_WATER_TRIES: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Metric {
@@ -127,7 +127,10 @@ fn unit(property: &Property) -> String {
 }
 
 fn matches_volume_unit(unit: &str) -> bool {
-    matches!(unit, "l" | "liter" | "litre" | "m3" | "升" | "立方米")
+    matches!(
+        unit,
+        "l" | "liter" | "litre" | "ml" | "milliliter" | "millilitre" | "m3" | "升" | "毫升" | "立方米"
+    )
 }
 
 /// 属性能不能算这个指标；数字越小越优先，`None` 表示不匹配。
@@ -145,23 +148,40 @@ fn score(metric: Metric, property: &Property) -> Option<u8> {
             .then_some(0),
         Metric::Humidity => name.contains("humidity").then_some(0),
         // 累计用水量优先；只有流量属性的设备退一步用流量。
+        //
+        // 净水器的制水量在 `pure-water-output`（服务 `water-use-details`，单位 mL），
+        // 名字里既没有 consumption 也没有 flow，早期版本因此整台设备被判为「没有用水计量」。
+        // 这里把 output/produce/purify 也算作累计量，并让「带体积单位」的排在前面：
+        // `out-water-volume`（出水设置，单位为空）不能抢在真正的累计量之前。
         Metric::Water => {
             let water = name.contains("water");
             let flow = name.contains("flow");
+            let produced = name.contains("output")
+                || name.contains("produce")
+                || name.contains("production")
+                || name.contains("purif");
             let total = name.contains("consumption")
                 || name.contains("usage")
                 || name.contains("volume")
                 || name.contains("used")
-                || name.contains("total");
-            if water && total {
+                || name.contains("total")
+                || produced;
+            let volume = matches_volume_unit(&unit);
+            if water && total && volume {
                 Some(0)
+            } else if water && total {
+                Some(1)
             } else if total && flow {
                 // 净水器 RO 滤芯的 `filter-used-flow`：累计制水量，名字里没有 water。
-                Some(1)
-            } else if water && flow {
-                Some(1)
-            } else if flow || (water && matches_volume_unit(&unit)) {
                 Some(2)
+            } else if water && flow {
+                Some(2)
+            } else if water && volume {
+                Some(3)
+            } else if volume {
+                Some(4)
+            } else if water {
+                Some(5)
             } else {
                 None
             }
@@ -500,24 +520,29 @@ pub async fn load(
     // 用水统计：所有带用水计量的设备合并成一份，同时保留每台的分项。
     let mut water_devices: Vec<WaterUsage> = Vec::new();
     let mut water_days: HashMap<u64, f64> = HashMap::new();
-    let mut water_candidates = pool.clone();
+    // 共享（只读）的净水器同样要统计，所以这里不走 `pool`，只排掉明确不支持的设备。
+    let mut water_candidates: Vec<&Device> = devices
+        .iter()
+        .filter(|device| device.unsupported_reason.is_none())
+        .collect();
     water_candidates.sort_by_key(|device| (!metric_hint(Metric::Water, device), hint_rank(device)));
     water_candidates.truncate(MAX_WATER_TRIES);
     // 整块用水统计给个总预算，别让一两台慢设备把看板拖到超时。
     let water_budget = std::time::Instant::now();
     for device in water_candidates {
-        if water_devices.len() >= MAX_WATER || water_budget.elapsed() > Duration::from_secs(15) {
+        if water_devices.len() >= MAX_WATER || water_budget.elapsed() > Duration::from_secs(20) {
             break;
         }
         let Ok(Ok(report)) = timeout(
-            Duration::from_secs(10),
+            Duration::from_secs(9),
             water_usage_cached(cloud, specs, device, owner, &mut cache),
         )
         .await
         else {
             continue;
         };
-        if report.today.is_none() && report.month.is_none() && report.days.is_empty() {
+        // 有计量属性就列出来，哪怕云端今天还没数据；否则「2 台净水器」会显示成「暂无用水设备」。
+        if !report.meter {
             continue;
         }
         for day in &report.days {
@@ -626,9 +651,15 @@ pub struct WaterUsage {
     pub today: Option<f64>,
     pub month: Option<f64>,
     pub days: Vec<Sample>,
+    /// 面板里找到了用水计量属性。即使云端还没数据，也要把这台设备列出来，
+    /// 否则「2 台净水器」会显示成「暂无用水设备」。
+    pub meter: bool,
 }
 
 /// 云端按天统计的用水量（属性原单位）。每行就是当天用量，比累计读数差值准。
+///
+/// 净水器（`xiaomi.waterpuri.*`）的统计键必须带 `prop.` 前缀，裸 `8.2` 会直接
+/// 返回 -8 错误；其它设备则是裸键。两种都试，先带前缀。
 async fn daily_stats(
     cloud: &Cloud,
     device: &Device,
@@ -636,26 +667,33 @@ async fn daily_stats(
     start: u64,
     end: u64,
 ) -> Vec<(u64, f64)> {
-    let key = format!("{}.{}", property.siid, property.piid);
-    let Ok(rows) = cloud
-        .statistics(device, &key, "stat_day_v3", start, end, 31)
-        .await
-    else {
-        return Vec::new();
-    };
+    let dotted = format!("{}.{}", property.siid, property.piid);
+    for key in [format!("prop.{dotted}"), dotted] {
+        let Ok(rows) = cloud
+            .statistics(device, &key, "stat_day_v3", start, end, 31)
+            .await
+        else {
+            continue;
+        };
+        let points = stat_points(&rows, start, end);
+        if !points.is_empty() {
+            return points;
+        }
+    }
+    Vec::new()
+}
+
+/// 统计行里的 `value` 可能是 `"[2470]"`、`2470` 或 `[2470]`，统一走 `number()`。
+fn stat_points(rows: &[Value], start: u64, end: u64) -> Vec<(u64, f64)> {
     let mut out: Vec<(u64, f64)> = Vec::new();
-    for row in &rows {
+    for row in rows {
         let Some(at) = row["time"].as_u64() else {
             continue;
         };
         if at < start || at > end {
             continue;
         }
-        let Some(value) = row["value"]
-            .as_str()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|value| number(&value))
-        else {
+        let Some(value) = number(&row["value"]) else {
             continue;
         };
         if !value.is_finite() || value < 0.0 {
@@ -729,12 +767,17 @@ async fn water_usage_cached(
     let Some(panel) = panel_for(specs, cache, device).await else {
         return Ok(report);
     };
-    // 净水器既有 `water-consumption` 也有 RO 滤芯的 `filter-used-flow`，逐条试。
-    // 只试前两条：每条都要发云端请求，试太多会拖过页面的超时。
-    for property in properties(Metric::Water, &panel).into_iter().take(2) {
+    // 净水器真正的累计制水量是 `pure-water-output`（mL），滤芯的 `filter-used-flow`
+    // 排在后面；`out-water-volume` 这类设置项也可能命中，所以按分数逐条试。
+    let candidates = properties(Metric::Water, &panel);
+    if candidates.is_empty() {
+        return Ok(report);
+    }
+    report.meter = true;
+    for property in candidates.into_iter().take(4) {
         let scale = volume_scale(property);
         let rows = match timeout(
-            Duration::from_secs(6),
+            Duration::from_secs(4),
             daily_stats(cloud, device, property, window, end),
         )
         .await
@@ -769,7 +812,7 @@ async fn water_usage_cached(
         }
         let key = format!("{}.{}", property.siid, property.piid);
         let points = match timeout(
-            Duration::from_secs(8),
+            Duration::from_secs(5),
             read(cloud, device, owner, &key, window, end),
         )
         .await

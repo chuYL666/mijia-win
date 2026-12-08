@@ -227,8 +227,15 @@ export interface DashboardWaterUsage{
 
 function liter(value:number|undefined|null):string{
  if(typeof value!=='number'||!Number.isFinite(value))return '--';
- if(value>=100)return value.toFixed(0);
+ // 一律保留一位小数：129.5 显示成 130 会让人以为少算了半升。
  return value.toFixed(1);
+}
+
+/** 云端原始样本可能是 23.57201245917，卡片上只保留一位小数。 */
+function reading(value:number):string{
+ if(!Number.isFinite(value))return '--';
+ const rounded=Math.round(value*10)/10;
+ return Number.isInteger(rounded)?String(rounded):rounded.toFixed(1);
 }
 
 /** 用水统计卡：今日为读数，本月在下方，柱状图是每天的用量。 */
@@ -290,7 +297,7 @@ function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
  }
  card.append(head);
  card.append(element('p','dashboard-card-value',
-  element('strong','',value===undefined?'--':String(value)),
+  element('strong','',value===undefined?'--':reading(value)),
   element('span','dashboard-card-unit',value===undefined?'':FIELD_UNIT[metric])));
  card.append(sparkline(series,FIELD_UNIT[metric]));
  return card;

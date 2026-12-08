@@ -37,10 +37,10 @@ if(platform==='windows-x64') {
  copyDistributionFiles(stage);
  copyMediaDecoder(stage);
  const archive=prefix+'-portable.zip', archivePath=path.join(output,archive);
- const script=`$ErrorActionPreference='Stop';Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::CreateFromDirectory($env:MIJIA_RELEASE_STAGE,$env:MIJIA_RELEASE_ZIP,[IO.Compression.CompressionLevel]::Optimal,$false);$zip=[IO.Compression.ZipFile]::OpenRead($env:MIJIA_RELEASE_ZIP);try{$stream=$zip.GetEntry('mijia-desktop.exe').Open();$sha=[Security.Cryptography.SHA256]::Create();try{([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$stream.Dispose();$sha.Dispose()}}finally{$zip.Dispose()}`;
+ const script=`$ErrorActionPreference='Stop';if(Test-Path -LiteralPath $env:MIJIA_RELEASE_ZIP){Remove-Item -LiteralPath $env:MIJIA_RELEASE_ZIP -Force};Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::CreateFromDirectory($env:MIJIA_RELEASE_STAGE,$env:MIJIA_RELEASE_ZIP,[IO.Compression.CompressionLevel]::Optimal,$false);$zip=[IO.Compression.ZipFile]::OpenRead($env:MIJIA_RELEASE_ZIP);try{$stream=$zip.GetEntry('mijia-desktop.exe').Open();$sha=[Security.Cryptography.SHA256]::Create();try{([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$stream.Dispose();$sha.Dispose()}}finally{$zip.Dispose()}`;
  const zipHash=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',env:{...process.env,MIJIA_RELEASE_STAGE:stage,MIJIA_RELEASE_ZIP:archivePath}}).trim();
  if(zipHash!==createHash('sha256').update(fs.readFileSync(binary)).digest('hex')) throw Error('Portable EXE mismatch.');
- fs.rmSync(stage,{recursive:true});
+ try { fs.rmSync(stage,{recursive:true}); } catch { /* 临时目录清理失败不影响产物，稍后手工清 */ }
  files.push(archive);
  for(const file of [...files]){
   const filename=path.join(output,file);
