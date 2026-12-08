@@ -13,12 +13,12 @@ export function monitorPresetLimit(count:number):MonitorPreset {
 }
 
 /**
- * 分屏菜单里最多能选到哪一档。九路（经典九宫格）始终可选；超过九路再放开到 36 路，
- * 让用户自己决定一屏铺多少格。只求一屏装得下时仍由 `monitorPresetLimit` 给默认值，
- * 不会因为放开上限就把画面拆散。
+ * 分屏菜单里最多能选到哪一档。菜单始终列全 1 / 4 / 6 / 8 / 9 / 13 / 16 / 18 / 27 / 36，
+ * 不再按摄像头数量裁剪——用户想铺几格就铺几格，空位显示为空格。
+ * 默认用哪一档仍由 `monitorPresetLimit`（刚好装下）决定，不会因为放开上限就把画面拆散。
  */
-export function monitorPresetChoices(count:number):MonitorPreset {
- return count>9?36:9;
+export function monitorPresetChoices(_count:number):MonitorPreset {
+ return 36;
 }
 
 export function monitorPresetGrid(preset:MonitorPreset):{columns:number;rows:number} {

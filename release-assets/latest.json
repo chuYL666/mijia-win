@@ -1,15 +1,15 @@
 {
-  "version": "1.3.11",
-  "notes": "1.3.11 — 2026-12-08\r\n\r\n- 修好监控分屏菜单里看不到 18 / 27 / 36 路：之前菜单上限被「刚好装下一屏」的档位卡住，摄像头只有十几路时最高只到 13 或 16 路，大分屏选项被整条过滤掉。现在只要画面超过 9 路，菜单就放开到 36 路，18（6×3）、27（9×3）、36（6×6）都能直接选，选过会按账号+家庭记住；不选时仍按最紧凑的档位铺开。\r\n- 9 路（3×3 九宫格）改成始终可选：摄像头不足 9 台时菜单不再只给到 4 路或 8 路。\r\n- 修好分屏后「下一页」点了没反应：翻页时页码会被「当前显示的是哪批格子」反推回原页，所以 4 路分屏超过 4 台摄像头就永远卡在第一页。现在用户点的页码优先，翻页立即生效。\r\n- 分屏菜单底部「选择摄像头（已选/总数）」可勾选参与显示的摄像头，勾一下立即重排，不必退出九宫格。",
-  "pub_date": "2026-12-08T14:29:49.059Z",
+  "version": "1.3.12",
+  "notes": "1.3.12 — 2026-12-08\r\n\r\n- 分屏菜单改成**始终列全** 1 / 4 / 6 / 8 / 9 / 13 / 16 / 18 / 27 / 36 路：1.3.11 只是把上限放开到 36，摄像头少于 9 台的家庭菜单仍然只到 9 路，看不到 18/27/36。现在不再按摄像头数量裁剪，想铺多少格就选多少格，多出来的位置显示为空格；不选时仍按最紧凑的档位铺开。",
+  "pub_date": "2026-12-08T14:54:37.844Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.11/mijia-desktop-v1.3.11-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTkza3JOMStsTnBXKzFxQjdjMCsvQjRWV1VEWjFad3JoVmJLZ2psTzBLSVhtZFNzYktEOFdRYUs4TnFUeDFvK1ZJL1hPcC9yOWdGVDRXeU52UVBCdEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQwMTg1CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjExLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4xMQpmRXpFQ3c3RkhlcURMT1YzNER6bnVDLytvaXZLYTQxNHdBWWgxdzg0Zms5c1R1UC9LbHJ3RnhBSmE0RFVDbXB1Q2ZTNHNIVE16NVNlTmlncENLR3pCdz09Cg=="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.12/mijia-desktop-v1.3.12-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTdyZXVaejdHSnBUV0drQkJtbm5mUkNGYks1K3ROM2pFQnNMMFJjMnpTYVZhUXlzUGVBeVRnNHlDU0xSU2w5M3p6UmIrU25IQkZQeUgwekEvdjR0L0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQxNjczCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEyLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4xMgpUUXUweS81cGZBNGlsbnMwZ08wUzMxbVVGKzhHOCtpRUdRUEd5RW04ZmVML1FlZDE3amxrQTkyUU1ya2dSSFc3dUlZckRyMisya2hzSWJ2STBuQVlEdz09Cg=="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.11/mijia-desktop-v1.3.11-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXp2VUdhbjZhWEFxK3NhbDB5a1QySDhYRVZianpJU0owZkhTQ3U0QUJyazB5V3hyOUQ3Uk40K294MXgwNDZBTW5nNVdHdmY2UmF2Vm1JNExyOEM4WVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQwMTg1CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjExLXdpbmRvd3MteDY0LXBvcnRhYmxlLnppcAl2ZXJzaW9uOjEuMy4xMQpvc2pvdUM5YWtpYXh0amRocGE1UHlNSm5jdUFNRkFFVVhJWjRXV0ZLanNRQy9RZ0ZmUVQyNGhFYlBvd3RIYkhtNnBxSjE0SkhYdjNBZGJtWlE5cWZDZz09Cg=="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.12/mijia-desktop-v1.3.12-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTVFYVUrQjFTMGtWd0NqbVlzK1BKVTE0ZE12YklBUEplaVhOWU1ReGZEYkx1OGNFQWljWVZaY3ZpNGxodCthQUJINHFJL2ZzTThiZEhneEljdXlNVkFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzQxNjczCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjEyLXdpbmRvd3MteDY0LXBvcnRhYmxlLnppcAl2ZXJzaW9uOjEuMy4xMgpsaS94TTNmU1lXL3psOUtDWkJ0TWFqS0xmeFg1WjZLU1JUWFNKdDNlQ2tIcjlVNlRRL3UrY0NDUENucHdCYURhNXZKWWdYQm91Qmp6aldsbStaN3VBUT09Cg=="
     }
   }
 }
