@@ -1590,7 +1590,7 @@ export class App {
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy},{onRefresh:()=>this.refreshDashboard()});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy},{onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did)});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;

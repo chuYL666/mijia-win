@@ -1,15 +1,15 @@
 {
-  "version": "1.3.4",
-  "notes": "1.3.4 — 2026-12-08\r\n\r\n- 看板「功率」换成「用电统计」：把所有带电量计量的设备（智能插座、空调伴侣、计量开关等）合并统计，显示今日与近 30 天合计，并逐台列出各自用量；点开能看每台今天用了多少，下面是近 14 天的全屋柱状趋势。\r\n- 概览新增「插座」统计：在线设备 / 灯光 / 空调 / 插座 / 监控，数字右边点一下就展开该分类的设备清单（在线状态、房间、型号），不用再回设备网格里翻。\r\n- 新增「用水量」卡片：净水器、水表这类带 `water-consumption` 属性的设备会按云端历史显示用水量（升）。\r\n- 修复看板云端历史一条都取不到：云端返回的 `value` 是 `\"[27.4]\"` 这样的 JSON 字符串，之前直接当数字解析，结果每条记录都被丢弃，所以温度、湿度、水质、体重全是「--」。现在字符串、数组、数字三种写法都认。\r\n- 温湿度传感器额外补读云端 `historykey` 区间汇总；蓝牙 mesh 子设备的日志会分别按子设备 did 和网关 did 各试一次，读到就停。\r\n- 历史补数不再要求设备在线（体脂秤这类平时就是离线状态），取面板的名额优先给传感器、插座、净水器，避免被路由器和网关占满。",
-  "pub_date": "2026-12-08T07:51:41.132Z",
+  "version": "1.3.5",
+  "notes": "1.3.5 — 2026-12-08\r\n\r\n- 数据看板精简为四张卡：温度、湿度、用电统计、用水量。按你的要求去掉「体重」和「水质」两项，云端也不再为它们发请求，看板加载更快。\r\n- 统计清单可以直接跳转：点开「在线设备 / 灯光 / 空调 / 插座 / 监控」的数字后，点清单里的任意设备会关掉弹层并直接打开它的卡片页，不用再回网格里找。\r\n- 修看板一直显示「--」：以前只在前 8 台设备里找指标，家里设备一多，净水器、水表这类设备根本排不进去。现在每个指标按设备类型单独挑候选，找到属性就取数，最多试 4 台，不会再被路由器、网关占掉名额。\r\n- 历史为空时补读一次当前读数：设备没有云端历史（或历史还没攒到）时，卡片会显示此刻的实时值，不再一直空着。\r\n- 用水量匹配放宽：累计用水量（`water-consumption` / `water-usage` / `total-water` 等）优先，只有流量属性的设备退一步用流量读数。",
+  "pub_date": "2026-12-08T08:57:55.204Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.4/mijia-desktop-v1.3.4-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXo4TVllM1cwbUdCbVQzeklJaTh0NU1wSE4zZGMvMWxBNFpVVUs0ejdTRzNBak40SzU2aVYrZ1NUTzRSd3N5alVmbmdhZ0hPWTFINTZjYmlWSE9VWXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzE2MzAwCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjQtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjQKVzhrb1JlU21GNjJ6OEhucFB3dUtPaWFhcnhkRUhJV1dvcEc4SUp2L1RkaWtvWkIrRG1WK0d5cTRvTnoyVURVbTFUVzFURnA1TXVKN2pZMWsvNkdkREE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.5/mijia-desktop-v1.3.5-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTM1T2dVdDNSdlNpRmU0MktxNXh0ckNlSzJnVTdDQkZuT3RIZk5rTDhlVldiS3hkbWR3UHVFTHdSbjNLSHBVYU11VUhPa1lySHlaVzJEaUVrSHRhaGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzIwMjYzCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjUtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjUKL2k3SFBUNjNwdlY2MWsvWlRUR2M0b1pKUklNZWJGbiswNmtvaXY1K3BlMk80aWsxVUlMaXoxeXZIeFFla1dvZDVyU0xlSG1BdE9sM0tlSTIwaG5BRGc9PQo="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.4/mijia-desktop-v1.3.4-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXlnYXNhUkxIaW1FTFQ5SmNCYlVzN2owK2dGR21CRTM2Sm9YOHJDdHNWL3VodkhoVU5wQ3FaOUY1ZmRiUFhMK1Y2NjVWa1BuZkZKMUVKMnhWSUpva2dnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzE2MzAwCWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjQtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjQKektzSytVYTNGaTFHNDNyTUxNR2hkK202WTFFSWNiSUltUk1hdXI0cnNTdjNHV0Y0Y3BCVHF4MXZxUWk2NW1EbmdZdGhEUDdoQkRrZkhpb2piZUpOQ2c9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.5/mijia-desktop-v1.3.5-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTJKTHlDei9PMVdmaE0vTUZiUkh0L3YxZW1URXVGbncvYzlqbGIwMHBUNWo4K05IL2tuNVRMdHhyODlnQTJWMUxlQUlSR1pWelR6ZkppRWEzVUZjc3drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzIwMjY0CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjUtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjUKbTNpcU9ZNWIvTEVqWWhkQ25pNTZLWUNhNzdPUGdFMmJPRkRWalV2WXhoa2VJcXpCRTQwQzZ1c294WEh1R2xVcThmbDkvQlZvMk43YTRMV2h1eEZCQkE9PQo="
     }
   }
 }

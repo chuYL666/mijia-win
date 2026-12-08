@@ -12,35 +12,27 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use tokio::time::{timeout, Duration};
 
-/// 面板要靠云端 MIoT 描述才能定位 siid/piid，一次最多取这么多台，避免拖慢首页。
-const MAX_PANELS: usize = 8;
+/// 面板要靠云端 MIoT 描述才能定位 siid/piid，每个指标最多试这么多台，避免拖慢首页。
+const MAX_TRIES: usize = 4;
 /// 用电统计最多合并这么多台设备，够覆盖插座 + 空调伴侣 + 智能开关。
 const MAX_ENERGY: usize = 6;
+/// 日统计是逐台云端查询，一次最多试这么多台，避免拖住看板加载。
+const MAX_ENERGY_TRIES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Metric {
     Temperature,
     Humidity,
-    Tds,
-    Weight,
     Water,
 }
 
 impl Metric {
-    const ALL: [Metric; 5] = [
-        Metric::Temperature,
-        Metric::Humidity,
-        Metric::Tds,
-        Metric::Weight,
-        Metric::Water,
-    ];
+    const ALL: [Metric; 3] = [Metric::Temperature, Metric::Humidity, Metric::Water];
 
     fn label(self) -> &'static str {
         match self {
             Metric::Temperature => "温度",
             Metric::Humidity => "湿度",
-            Metric::Tds => "水质",
-            Metric::Weight => "体重",
             Metric::Water => "用水量",
         }
     }
@@ -70,8 +62,6 @@ pub struct History {
     pub fetched_at: u64,
     pub temperature: Vec<Sample>,
     pub humidity: Vec<Sample>,
-    pub tds: Vec<Sample>,
-    pub weight: Vec<Sample>,
     /// 用水量（升）。
     pub water: Vec<Sample>,
     /// 全屋合计（今日 / 近 30 天），单位 kWh。
@@ -88,8 +78,6 @@ impl History {
         match metric {
             Metric::Temperature => &mut self.temperature,
             Metric::Humidity => &mut self.humidity,
-            Metric::Tds => &mut self.tds,
-            Metric::Weight => &mut self.weight,
             Metric::Water => &mut self.water,
         }
     }
@@ -107,28 +95,42 @@ fn unit(property: &Property) -> String {
     property.unit.as_deref().unwrap_or("").to_ascii_lowercase()
 }
 
-fn matches(metric: Metric, property: &Property) -> bool {
+fn matches_volume_unit(unit: &str) -> bool {
+    matches!(unit, "l" | "liter" | "litre" | "m3" | "升" | "立方米")
+}
+
+/// 属性能不能算这个指标；数字越小越优先，`None` 表示不匹配。
+fn score(metric: Metric, property: &Property) -> Option<u8> {
     if !property.access.iter().any(|access| access == "read")
         || property.unsupported_reason.is_some()
     {
-        return false;
+        return None;
     }
     let name = property.name.to_ascii_lowercase();
     let unit = unit(property);
     match metric {
-        Metric::Temperature => {
-            name == "temperature"
-                && (unit.is_empty() || unit.contains("cels") || unit == "℃" || unit == "°c")
-        }
-        Metric::Humidity => name.contains("humidity"),
-        Metric::Tds => name.contains("tds"),
-        Metric::Weight => name.contains("weight"),
-        // 净水器/水表把累计用水量放在 water-consumption 之类的属性里。
+        Metric::Temperature => (name == "temperature"
+            && (unit.is_empty() || unit.contains("cels") || unit == "℃" || unit == "°c"))
+            .then_some(0),
+        Metric::Humidity => name.contains("humidity").then_some(0),
+        // 累计用水量优先；只有流量属性的设备退一步用流量。
         Metric::Water => {
-            name.contains("water")
-                && (name.contains("consumption")
-                    || name.contains("usage")
-                    || name.contains("volume"))
+            let water = name.contains("water");
+            let flow = name.contains("flow");
+            let total = name.contains("consumption")
+                || name.contains("usage")
+                || name.contains("volume")
+                || name.contains("used")
+                || name.contains("total");
+            if water && total {
+                Some(0)
+            } else if water && flow {
+                Some(1)
+            } else if flow || (water && matches_volume_unit(&unit)) {
+                Some(2)
+            } else {
+                None
+            }
         }
     }
 }
@@ -139,7 +141,9 @@ fn property<'a>(metric: Metric, panel: &'a DevicePanel) -> Option<&'a Property> 
         .services
         .iter()
         .flat_map(|service| service.properties.iter())
-        .find(|property| matches(metric, property))
+        .filter_map(|property| score(metric, property).map(|rank| (rank, property)))
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, property)| property)
 }
 
 /// 云端的 `value` 是 `"[27.4]"` 这样的 JSON 字符串（或数字），两种都要认。
@@ -286,6 +290,85 @@ fn hint_rank(device: &Device) -> u8 {
     }
 }
 
+/// 这个指标可能出在哪类设备上，用来把候选排到前面（只排序，不作为判定）。
+fn metric_hint(metric: Metric, device: &Device) -> bool {
+    let text = format!(
+        "{} {}",
+        device.model.to_ascii_lowercase(),
+        device.spec_type.as_deref().unwrap_or("").to_ascii_lowercase()
+    );
+    let hints: &[&str] = match metric {
+        Metric::Temperature | Metric::Humidity => &[
+            "sensor",
+            "weather",
+            "humid",
+            "thermo",
+            "acpartner",
+            "air-conditioner",
+        ],
+        Metric::Water => &["purifier", "filter", "water", "meter"],
+    };
+    hints.iter().any(|hint| text.contains(hint))
+}
+
+/// 带电量计量的设备类型，用来把插座/计量开关排到用电统计的候选前面。
+fn energy_hint(device: &Device) -> bool {
+    let text = format!(
+        "{} {}",
+        device.model.to_ascii_lowercase(),
+        device.spec_type.as_deref().unwrap_or("").to_ascii_lowercase()
+    );
+    [
+        "outlet",
+        "plug",
+        "socket",
+        "meter",
+        "acpartner",
+        "switch",
+        "power-strip",
+    ]
+    .iter()
+    .any(|hint| text.contains(hint))
+}
+
+/// 同一台设备的面板只取一次，多个指标共用。
+async fn panel_for(
+    specs: &SpecRepository,
+    cache: &mut HashMap<String, Option<DevicePanel>>,
+    device: &Device,
+) -> Option<DevicePanel> {
+    if let Some(entry) = cache.get(&device.did) {
+        return entry.clone();
+    }
+    let panel = match timeout(Duration::from_secs(4), specs.panel(device)).await {
+        Ok(Ok(panel)) if panel.unsupported_reason.is_none() => Some(panel),
+        _ => None,
+    };
+    cache.insert(device.did.clone(), panel.clone());
+    panel
+}
+
+/// 历史为空时补一次当前读数，至少让卡片显示实时值而不是「--」。
+async fn current(cloud: &Cloud, panel: &DevicePanel, property: &Property) -> Option<Sample> {
+    let rows = timeout(
+        Duration::from_secs(5),
+        cloud.read_panel_property(panel, property.siid, property.piid),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let value = rows.iter().find_map(|row| {
+        (row["siid"].as_u64() == Some(u64::from(property.siid))
+            && row["piid"].as_u64() == Some(u64::from(property.piid)))
+        .then(|| number(&row["value"]))
+        .flatten()
+    })?;
+    Some(Sample {
+        at: epoch_secs(),
+        value: round1(value),
+    })
+}
+
 fn local_midnight(day: chrono::NaiveDate) -> u64 {
     Local
         .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
@@ -315,28 +398,37 @@ pub async fn load(
         .filter(|device| !device.shared_read_only && device.unsupported_reason.is_none())
         .collect();
     pool.sort_by_key(|device| hint_rank(device));
-    pool.truncate(MAX_PANELS);
-    let mut panels: Vec<(&Device, DevicePanel)> = Vec::new();
-    for device in pool {
-        let Ok(Ok(panel)) = timeout(Duration::from_secs(4), specs.panel(device)).await else {
-            continue;
-        };
-        if panel.unsupported_reason.is_some() {
-            continue;
-        }
-        panels.push((device, panel));
-    }
+
+    // 面板按设备缓存：同一台设备被多个指标用到时只拉一次。
+    let mut cache: HashMap<String, Option<DevicePanel>> = HashMap::new();
 
     for metric in Metric::ALL {
+        // 候选按「像不像这类设备」排序，但每台都要真的在面板里找到属性才算数。
+        let mut candidates = pool.clone();
+        candidates.sort_by_key(|device| (!metric_hint(metric, device), hint_rank(device)));
         let mut filled = false;
-        for (device, panel) in &panels {
-            let Some(property) = property(metric, panel) else {
+        let mut tried = 0usize;
+        for device in candidates {
+            if tried >= MAX_TRIES {
+                break;
+            }
+            let Some(panel) = panel_for(specs, &mut cache, device).await else {
                 continue;
             };
+            let Some(property) = property(metric, &panel) else {
+                continue;
+            };
+            tried += 1;
             let key = format!("{}.{}", property.siid, property.piid);
             let mut points = read(cloud, device, owner, &key, start, end).await;
             if points.is_empty() {
                 points = summary(cloud, device, owner, metric, start, end).await;
+            }
+            // 没有历史就补一次当前读数，别让卡片一直显示「--」。
+            if points.is_empty() {
+                if let Some(sample) = current(cloud, &panel, property).await {
+                    points.push(sample);
+                }
             }
             if points.is_empty() {
                 continue;
@@ -358,13 +450,19 @@ pub async fn load(
     let yesterday_start = today_start.saturating_sub(86400);
     let month_start = today_start.saturating_sub(29 * 86400);
     let mut day_totals: HashMap<u64, f64> = HashMap::new();
-    for (device, panel) in &panels {
+    let mut energy_candidates = pool.clone();
+    energy_candidates.sort_by_key(|device| (!energy_hint(device), hint_rank(device)));
+    energy_candidates.truncate(MAX_ENERGY_TRIES);
+    for device in energy_candidates {
         if history.energy.len() >= MAX_ENERGY {
             break;
         }
+        let Some(panel) = panel_for(specs, &mut cache, device).await else {
+            continue;
+        };
         let Ok(Ok(rows)) = timeout(
             Duration::from_secs(8),
-            crate::energy::daily_usage(cloud, device, panel, month_start, end, 31),
+            crate::energy::daily_usage(cloud, device, &panel, month_start, end, 31),
         )
         .await
         else {
