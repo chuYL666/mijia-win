@@ -83,7 +83,8 @@ export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:Monitor
 
 export function monitorSplitMenu(current:MonitorPreset,max:MonitorPreset,blocked:(preset:MonitorPreset)=>boolean,
  choose:(preset:MonitorPreset)=>void,dismiss:()=>void,
- pick?:{label:string;open:()=>void}):HTMLElement {
+ pick?:{label:string;open:()=>void},
+ exit?:{label:string;run:()=>void}):HTMLElement {
  const presets=monitorPresets.filter(value=>value<=max);
  const menu=dropdownMenu({label:'分屏',className:'monitor-split-menu',selection:true,
   items:presets.map(value=>({value:String(value),label:`${value} 路`,selected:value===current,disabled:blocked(value)})),
@@ -93,6 +94,12 @@ export function monitorSplitMenu(current:MonitorPreset,max:MonitorPreset,blocked
  if(pick){
   const action=button(pick.label,'monitor-split-pick',()=>pick.open());
   action.setAttribute('aria-label',pick.label);
+  menu.append(action);
+ }
+ // 全屏状态下右键至少要有条退路：Esc 之外再给一个明确的入口，否则只能关掉整个九宫格。
+ if(exit){
+  const action=button(exit.label,'monitor-split-pick monitor-split-exit',()=>exit.run());
+  action.setAttribute('aria-label',exit.label);
   menu.append(action);
  }
  menu.addEventListener('focusin',event=>(event.target as HTMLElement).scrollIntoView({block:'nearest'}));

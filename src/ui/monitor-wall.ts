@@ -1,6 +1,6 @@
 import {monitorGridView,monitorPager,monitorSplitMenu,sizeMonitorGrid} from './camera-control-view';
 import {api} from '../api';
-import {nativeFullscreen} from '../desktop-fullscreen';
+import {nativeFullscreen,setNativeFullscreen} from '../desktop-fullscreen';
 import {MonitorConnection,monitorEligible,type MonitorContext,type MonitorRow,type MonitorTransport} from '../monitor';
 import {monitorPresetChoices,monitorPresetGrid,monitorPresets,monitorPresetKey,monitorPresetLimit,monitorVisibleKey,readMonitorPreset,readMonitorVisible,writeMonitorPreset,writeMonitorVisible,type MonitorPreset} from '../monitor-layout';
 import type {Device,HomeSnapshot} from '../types';
@@ -28,11 +28,11 @@ export class MonitorWall {
  private page=0;private pageCount=0;
  /** 用户明确要求的页码。刷新花名册时是从现有格子反推页码，但翻页必须尊重用户这一次的点击。 */
  private pageRequest?:number;
- private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=1;private preset:MonitorPreset=1;
+ private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=4;private preset:MonitorPreset=4;
  private visibleKey?:string;private chosenDids?:Set<string>;private picker?:HTMLDialogElement;
  private deferredRoster=false;
  private fullscreenTile?:{tile:Tile;events:AbortController};
- private splitMenu?:{node:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
+ private splitMenu?:{node:HTMLElement;host:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
  private pager=monitorPager(delta=>this.showPage(this.page+delta));
  constructor(private exit:()=>void,private error:(error:unknown)=>void,transport:MonitorTransport={create:api.createMonitor,read:api.readMonitor,retry:api.retryMonitor,stop:api.stopMonitor,command:api.monitorCommand,screenshot:api.monitorScreenshot,detailOpen:api.monitorDetailOpen,detailCommand:api.monitorDetailCommand,microphone:api.monitorMicrophone,detailClose:api.monitorDetailClose}){
   this.connection=new MonitorConnection(transport,rows=>this.apply(rows),error=>this.error(error),row=>{
@@ -144,22 +144,43 @@ export class MonitorWall {
   return !this.pagesFor(preset).some(page=>page.length===live.length&&page.every((did,index)=>did===live[index]));
  }
  private openSplitMenu(x:number,y:number,target:HTMLElement):void{
-  if(!this.enabled||!this.order.length||this.paused||this.detail||this.detailOpening||this.fullscreenTile||
-   document.fullscreenElement&&!document.fullscreenElement.contains(this.root))return;
+  if(!this.enabled||!this.order.length||this.paused||this.detail||this.detailOpening||
+   document.fullscreenElement&&!this.outerFullscreen())return;
   const returnTo=target.closest<HTMLElement>('.monitor-tile')??this.root;
   this.dismissPopup();
   const counts=this.pickCounts();
+  // 浏览器全屏时只有全屏元素子树会被渲染，菜单得挂进去才看得见。
+  const host=document.fullscreenElement instanceof HTMLElement?document.fullscreenElement:this.root;
+  const exit=this.fullscreenActive()?{label:'退出全屏',run:()=>this.exitFullscreen()}:undefined;
   const node=monitorSplitMenu(this.preset,this.maxPreset,value=>this.splitBlocked(value),value=>this.chooseSplit(value),()=>this.closeSplitMenu(true),
-   {label:`选择摄像头（${counts.visible}/${counts.total}）`,open:()=>this.openCameraPicker()});
-  this.root.append(node);
-  this.splitMenu={node,returnTo,x,y,cleanup:dismissOutsideMenu(node,node,()=>this.closeSplitMenu())};
+   {label:`选择摄像头（${counts.visible}/${counts.total}）`,open:()=>{void this.openCameraPicker();}},exit);
+  host.append(node);
+  this.splitMenu={node,host,returnTo,x,y,cleanup:dismissOutsideMenu(node,node,()=>this.closeSplitMenu())};
   this.positionSplitMenu();
   node.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus({preventScroll:true});
  }
+ /** 全屏元素是不是九宫格自己（整面墙全屏或某一格全屏），别处全屏时不该接管右键。 */
+ private outerFullscreen():boolean{
+  const element=document.fullscreenElement;
+  return !element||element===this.root||element===document.documentElement||this.root.contains(element);
+ }
+ /** 当前是否处在任意一种全屏里：整窗全屏、浏览器全屏、九宫格单格铺满。 */
+ private fullscreenActive():boolean{
+  return !!this.fullscreenTile||!!document.fullscreenElement||nativeFullscreen();
+ }
+ /** 右键菜单里的「退出全屏」：按由内到外的顺序退，单格铺满先回到整面墙。 */
+ private exitFullscreen():void{void this.leaveFullscreen();}
+ private async leaveFullscreen():Promise<void>{
+  if(this.leaveTileFullscreen())return;
+  try{
+   if(document.fullscreenElement)await document.exitFullscreen();
+   else if(nativeFullscreen())await setNativeFullscreen(false);
+  }catch(error){this.error(error);}
+ }
  private positionSplitMenu():void{
   if(!this.splitMenu)return;
-  const {node,x,y}=this.splitMenu;
-  const bounds=this.root.getBoundingClientRect();
+  const {node,host,x,y}=this.splitMenu;
+  const bounds=host.getBoundingClientRect();
   node.style.maxHeight=`${Math.max(0,bounds.height-12)}px`;
   const box=node.getBoundingClientRect();
   node.style.left=`${Math.max(bounds.left+6,Math.min(x,bounds.right-box.width-6))}px`;
@@ -197,10 +218,13 @@ export class MonitorWall {
   return {visible:this.order.length,total};
  }
  /** 勾选要显示哪几台摄像头；勾一下立即生效并记住，下次打开还是这份选择。 */
- private openCameraPicker():void{
-  if(!this.enabled||this.paused||this.detail||this.detailOpening||this.fullscreenTile)return;
+ private async openCameraPicker():Promise<void>{
+  if(!this.enabled||this.paused||this.detail||this.detailOpening)return;
   const plan=this.selection;if(!plan)return;
   this.closeSplitMenu();
+  // 勾选面板挂在 body 上，浏览器全屏时看不见，先退回窗口再打开。
+  if(this.fullscreenActive())await this.leaveFullscreen();
+  if(!this.enabled)return;
   const excluded=new Set(plan.excluded);
   const devices=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did));
   if(!devices.length)return;

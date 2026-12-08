@@ -10,21 +10,21 @@ const deferred=<T>()=>{let resolve!:(v:T)=>void;return{promise:new Promise<T>(r=
 const context={homeId:'h',generation:1};
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 describe('monitor layout and selection',()=>{
- it('offers the first capacity that covers each roster, capped at 36',()=>{
-  expect(Array.from({length:20},(_,n)=>monitorPresetLimit(n))).toEqual([1,1,4,4,4,6,6,8,8,9,13,13,13,13,16,16,16,18,18,27]);
+ it('offers the first capacity that covers each roster, from 4 up to 36',()=>{
+  expect(Array.from({length:20},(_,n)=>monitorPresetLimit(n))).toEqual([4,4,4,4,4,9,9,9,9,9,16,16,16,16,16,16,16,18,18,27]);
   expect(monitorPresetLimit(200)).toBe(36);
  });
- it('lists every split size in the menu, from 1 up to 36 routes',()=>{
+ it('lists only 4 / 9 / 16 / 18 / 27 / 36 in the menu',()=>{
   // 菜单不再按摄像头数量裁剪；默认档位仍走 monitorPresetLimit（刚好装下）。
   expect(Array.from({length:13},(_,n)=>monitorPresetChoices(n))).toEqual(new Array(13).fill(36));
   expect(monitorPresetChoices(2)).toBe(36);
   expect(monitorPresetChoices(10)).toBe(36);
   expect(monitorPresetChoices(200)).toBe(36);
-  expect(monitorPresetLimit(12)).toBe(13);
+  expect(monitorPresetLimit(12)).toBe(16);
   expect(monitorPresetLimit(4)).toBe(4);
-  expect(monitorPresetLimit(5)).toBe(6);
+  expect(monitorPresetLimit(5)).toBe(9);
  });
- it.each([[1,1],[4,2],[6,3],[8,3],[9,3],[13,4],[16,4]] as const)('gives %i routes an equal %i-by-%i square grid',(preset,side)=>expect(monitorPresetGrid(preset)).toEqual({rows:side,columns:side}));
+ it.each([[4,2],[9,3],[16,4]] as const)('gives %i routes an equal %i-by-%i square grid',(preset,side)=>expect(monitorPresetGrid(preset)).toEqual({rows:side,columns:side}));
  it('lays the large walls out as wide rows instead of squares',()=>{
   expect(monitorPresetGrid(18)).toEqual({columns:6,rows:3});
   expect(monitorPresetGrid(27)).toEqual({columns:9,rows:3});
@@ -43,11 +43,11 @@ describe('monitor layout and selection',()=>{
  it('remembers a preset independently for each account, home and aggregate view',()=>{
   const saved=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key),setItem:(key:string,value:string)=>saved.set(key,value)});
   const home=monitorPresetKey('a','home'),all=monitorPresetKey('a',null);
-  writeMonitorPreset(home,4);writeMonitorPreset(all,6);writeMonitorPreset(undefined,1);
-  expect([readMonitorPreset(home),readMonitorPreset(all),readMonitorPreset(monitorPresetKey('b','home')),readMonitorPreset(monitorPresetKey('a','other'))]).toEqual([4,6,undefined,undefined]);
+  writeMonitorPreset(home,4);writeMonitorPreset(all,9);writeMonitorPreset(undefined,4);
+  expect([readMonitorPreset(home),readMonitorPreset(all),readMonitorPreset(monitorPresetKey('b','home')),readMonitorPreset(monitorPresetKey('a','other'))]).toEqual([4,9,undefined,undefined]);
   saved.set(home!,'3');expect(readMonitorPreset(home)).toBeUndefined();
   vi.stubGlobal('localStorage',{getItem:()=>{throw Error('blocked');},setItem:()=>{throw Error('blocked');}});
-  expect(readMonitorPreset(home)).toBeUndefined();expect(()=>writeMonitorPreset(home,6)).not.toThrow();
+  expect(readMonitorPreset(home)).toBeUndefined();expect(()=>writeMonitorPreset(home,9)).not.toThrow();
  });
  it('includes ordinary offline cameras while excluding doorbells, peepholes and other devices',()=>{expect(monitorEligible({...device('xiaomi.camera.c302'),online:false})).toBe(true);for(const d of [device('madv.cateye.mi3iot'),device('fixture.camera.doorbell','video-doorbell'),device('fixture','doorbell'),device('cuco.plug.v3','outlet')])expect(monitorEligible(d)).toBe(false);});
  it('projects monitor defaults and exclusions independently of other home preferences',()=>{const base:LocalPreferences={hideOffline:true,dragLocked:false,splitSwitches:false,hiddenDeviceIds:[],homeHiddenDeviceIds:[],roomOrders:{}};let p=projectPreferences(base,{operation:'setMonitorExcluded',did:'a',excluded:true});p=projectPreferences(p,{operation:'setMonitorEnabled',value:true});expect(p.monitor).toEqual({enabled:true,excludedDeviceIds:['a']});expect(base.monitor).toBeUndefined();expect(p.hideOffline).toBe(true);p=projectPreferences(p,{operation:'setMonitorExcluded',did:'a',excluded:false});expect(p.monitor?.excludedDeviceIds).toEqual([]);});

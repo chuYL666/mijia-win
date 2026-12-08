@@ -13,6 +13,7 @@ const menu = monitorSplitMenu(
   () => {},
   () => {},
   { label: '选择摄像头（5/5）', open: () => {} },
+  { label: '退出全屏', run: () => {} },
 );
 menu.style.position = 'fixed';
 menu.style.left = '12px';
