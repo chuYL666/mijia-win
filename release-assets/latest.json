@@ -1,15 +1,15 @@
 {
-  "version": "1.1.0",
-  "notes": "1.1.0 — 2026-12-08\n\n- 电量插座卡片直接显示当前功率：卡片副标题变成「出租屋卧室 | 开 12.3W」，开着的插座不用点进详情就能看到实时瓦数。只显示实时读数，关掉或读不到时不猜数字。\n- 监控九宫格改成首页卡片：所有摄像头聚合成一张「监控九宫格」卡片，显示摄像头台数与在线数，点一下直接打开九宫格窗口。首页不再一台摄像头占一格，房间切换也不用重复排。\n- 安装包改成 EXE：发布同时提供 `setup.exe` 安装版（含开始菜单与卸载）和原来的便携 ZIP，安装版和便携版都能在「设置 → 检查更新」里点「立即更新」直接装完重启，不再跳浏览器。\n- 更新包改走本站高速下载：检查更新优先读下载站的镜像清单，升级包也从下载站拉，GitHub 只作为兜底来源；下载失败会自动回退到 GitHub 直链。",
-  "pub_date": "2026-12-07T18:57:34.499Z",
+  "version": "1.1.1",
+  "notes": "1.1.1 — 2026-12-08\n\n- 更新下载会自动换源：某个源连续 10 秒收不到数据就放弃，立刻换另一个镜像（下载站 ↔ GitHub）接着下，不用你手动重试；换源时会提示「某源下载受阻，已自动切换…」。\n- 更新弹窗能看到真实的下载信息：点「立即更新」后显示「来源：下载站 · 9.2 MB/s · 12.3 / 43.2 MB」，实时刷新；设置 → 关于里的进度行同样显示来源与速度。\n- 下载失败会带出具体原因（源无响应 / 超过 10 秒没数据 / 签名校验失败），不再只有一句「请重试」。\n- 监控九宫格卡片挪到首页第一格，尺寸和其它设备卡片完全一致（不再占两列），图案改成 2×2 缩略图填满图案区，右上角数字徽标取消（台数在副标题里已经写明），不再和缩略图重叠。\n- 路由器卡片直接显示当前上下行网速，例如「下载 12.3 MB/s · 上传 860 KB/s」，每 10 秒自动刷新，不用点进路由器页。",
+  "pub_date": "2026-12-08T03:26:08.285Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.1.0/mijia-desktop-v1.1.0-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdSs3RVVZMTltZGU5TzYrNzJqK1hEaFFlNUhWWHFxVnhucWxHUUVLdEp1eC9kVGNZUzZjN2VwQm5BZEZkMktSWGJjVnlVdG1yRHlRWHRmTVp0NXdTWUFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5ODQ5CWZpbGU6bWlqaWEtZGVza3RvcC12MS4xLjAtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjAKNjQySWVLRWgwb0JDOTgvSTgxMTJodCtjWXlXNC8zbERHWVRTTXFNTEpwckpiclFIcEFFekVIK3pQZE5ZVzd2Q2k1VGdIYWE1UTcwdGJoZnZ0dDk3Qnc9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.1.1/mijia-desktop-v1.1.1-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXpCUFdLRWwvSFhoNjBERmZhNUZhYVpldXZQdXI4QjZXSWxUdllGZzhhcTl3SmJvZnBuWU94cG9hUlVxMTl4SDIxUy82VUdXQmpJVnFWU3M5RDBxd1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAwMzY2CWZpbGU6bWlqaWEtZGVza3RvcC12MS4xLjEtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4xLjEKTzNWTDZOZXdEaXVMNld5akhpQUZrbjZhYzlEbG9yd2dIR2pva3krTjlmb2RlcFIybFZBeE5WL3psR2pqNjkwQVZGaytWYlRtZGtTT2x0N0RMdTBhRHc9PQo="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.1.0/mijia-desktop-v1.1.0-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTU2aG0rQXdmS2VzdWNxVWUvVHIwbXBWemltN3J4MlRIekhxdzZoemhiMm9rYWFCVVRDTWsrc3pUbDluMW52VFQ1QisveVVRM252ajRzSjhzMUdVMkFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjY5ODQ5CWZpbGU6bWlqaWEtZGVza3RvcC12MS4xLjAtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4xLjAKSk9rMTZsMXJ0RXM1eVQ5OHFjYVdVREhmdytpbkxaWW5JUVZGY2xGUVRyU2I4Rldsc09VTE1RRFpFSUdTczZPZm45ZXJYQWtVZ01YREVQdm0yS3lPREE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.1.1/mijia-desktop-v1.1.1-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTFzSkVHM3hXV3B1a0RoNXhHK2hJMm5XTUxWN2t3MytQbXRSRVpHVjVFVkZ3Q05INGUyeU1sNlJxZTYwNFJiODNqT24wZ3ZjOGc4djN1dS85UkF2UEFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzAwMzY3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4xLjEtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4xLjEKNTN0WUk1S3Q2U2xteEwyKzU1cmtiYWJTSWJjc0dYV2tZbUxBcTZGV2M0dDdhQWZOb2lSZnZ0L2ZHYm1CMUlQVnRoMlZDQmFHSzB0eThnZnpVQWlpQkE9PQo="
     }
   }
 }
