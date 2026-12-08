@@ -58,10 +58,10 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 :root[data-theme="dark"] .dashboard-energy-row-link:hover { background:var(--surface-hover,#2a3034); }
 :root[data-theme="dark"] .dashboard-energy-toggle:hover { background:var(--surface-hover,#2a3034); color:var(--text,#e8eaec); }
 :root[data-theme="dark"] .dashboard-sheet-name { color:var(--text,#e8eaec); }
-.dashboard-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; }
+.dashboard-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(124px,1fr)); gap:6px; }
 .dashboard-card {
-  display:flex; flex-direction:column; gap:6px; min-height:104px;
-  padding:12px 14px; border-radius:var(--radius-card,14px);
+  display:flex; flex-direction:column; gap:4px; min-height:82px;
+  padding:9px 11px; border-radius:var(--radius-card,12px);
   background:var(--home-card,#fffffff0); border:1px solid var(--border,#e8e8e8);
 }
 .dashboard-card-head { display:flex; align-items:center; justify-content:space-between; }
@@ -70,9 +70,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-card-when { font-size:11px; color:var(--text-tertiary,#a8b0b6); font-variant-numeric:tabular-nums; }
 .dashboard-card[data-stale="true"] .dashboard-card-value strong { color:var(--text-secondary,#8c959c); }
 .dashboard-card-value { margin:0; display:flex; align-items:baseline; gap:4px; }
-.dashboard-card-value strong { font-size:22px; line-height:26px; color:var(--text,#171717); font-variant-numeric:tabular-nums; }
+.dashboard-card-value strong { font-size:19px; line-height:22px; color:var(--text,#171717); font-variant-numeric:tabular-nums; }
 .dashboard-card-unit { font-size:12px; color:var(--text-secondary,#8c959c); }
-.dashboard-spark { display:flex; align-items:flex-end; gap:2px; height:34px; margin-top:auto; position:relative; }
+.dashboard-spark { display:flex; align-items:flex-end; gap:2px; height:26px; margin-top:auto; position:relative; }
 .dashboard-spark-bar { flex:1 1 0; min-width:2px; border-radius:2px 2px 0 0; background:var(--accent,#7aa7ff); opacity:.75; }
 /* 每个类别一条独立的色带，扫一眼就知道这张卡说的是什么。 */
 .dashboard-card[data-metric="temperature"] .dashboard-spark-bar { background:var(--chart-temperature,#e08a45); }
@@ -92,7 +92,7 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 /* 用电统计：比普通指标卡宽一格，放得下逐台分项。 */
 .dashboard-energy { grid-column:span 2; }
 .dashboard-energy-sub { margin:0; font-size:12px; color:var(--text-secondary,#8c959c); font-variant-numeric:tabular-nums; }
-.dashboard-energy-list { display:flex; flex-direction:column; gap:3px; max-height:76px; overflow-y:auto; }
+.dashboard-energy-list { display:flex; flex-direction:column; gap:2px; max-height:64px; overflow-y:auto; }
 .dashboard-energy-list[hidden] { display:none; }
 .dashboard-energy-toggle {
   border:0; background:transparent; padding:2px 6px; margin:-2px -6px -2px 0;
@@ -111,9 +111,9 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-energy-value { color:var(--text,#171717); font-variant-numeric:tabular-nums; white-space:nowrap; }
 :root[data-theme="dark"] .dashboard-energy-value { color:var(--text,#e8eaec); }
 @media (max-width:840px){
- .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); }
+ .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); }
  .dashboard-energy { grid-column:span 2; }
 }
 :root[data-theme="dark"] .dashboard-card,
 :root[data-theme="dark"] .dashboard-chip { background:var(--surface-card,#202427); border-color:var(--border,#363c40); }
-@media (max-width:840px){ .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); } }
+@media (max-width:840px){ .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); } }

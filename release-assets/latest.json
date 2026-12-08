@@ -1,15 +1,15 @@
 {
-  "version": "1.3.6",
-  "notes": "1.3.6 — 2026-12-08\r\n\r\n- 用电统计卡默认只显示「今日」和「本月」两个总数，逐台设备的用电明细折叠到右上角的「N 台设备」里；点一下展开每台今天用了多少，再点一下收起，卡片平时保持简洁。\r\n- 展开后的设备行仍然可以直接点进设备卡片页。\r\n- 用水量卡新增「今日用水」和「本月用水」：按累计水表读数的首尾差值计算，卡里依次显示当前读数、当日用量、当月用量和近 14 天趋势。用水量的云端查询窗口顺带拉长到 31 天，否则算不出整月。\r\n- 净水器页面新增「用水统计」：点进净水器卡片后会向云端查一次历史，显示今日用水和本月用水（升），和滤芯、本次出水量放在同一页。\r\n- 看板柱状图支持悬浮读数：鼠标停在任意一根柱子上会显示该点的数值和时间；电量、用水、温度、湿度各用一条自己的色带，一眼能分清是哪个类别。",
-  "pub_date": "2026-12-08T09:51:59.184Z",
+  "version": "1.3.7",
+  "notes": "1.3.7 — 2026-12-08\r\n\r\n- 数据看板卡片改小：最小宽度从 150px 收到 124px，高度从 104px 收到 82px，内边距、数值字号和趋势图高度一起收窄，同样一屏能多放两张卡。",
+  "pub_date": "2026-12-08T10:17:26.309Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.6/mijia-desktop-v1.3.6-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdXg4bURzNFdEcEtXaGwxc3dEU1VRREc0YjFGeGZTcW1WRng0dTlXL09sbWVlNGhaeExCdE9lV2U3aG9ucDhRYWp6OWNSd05UZUZ2WTlqYkFKcTVkVkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzIzNTE3CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjYtd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjYKQ09aQjVkWGtIQkJ2VUhxU2UrWjBhNThRSXVzb1NjTEtaekpzOVE5Q1loamhaekdWWHJFZTM4UWphQW9lM1c3RVVmb3d4MEplbHYreWc5ZlhlcW1CQVE9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.7/mijia-desktop-v1.3.7-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTBJaTJRSjlmbzJUMURYdzZ3WEhzSHk2RElVMUdpYkR5WkkxMW5VN3prWUZtQzFpcko4eVVQZU55VGt6N2xmRTBEdXpPUlZ6VnJMUXp5c202ZUNMYUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MDQ0CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjctd2luZG93cy14NjQtc2V0dXAuZXhlCXZlcnNpb246MS4zLjcKdGJTcmJBdEg2QS9YWFAybUkrZndCNlVoMkpvNVozclhCVy9rMC9qVjBXOHovNGE0ZW9xL1Nyc2ZYOTVxdHNSVUpqOURXdG9VN2hIK0lZUWdTcUlmQUE9PQo="
     },
     "windows-x86_64-portable": {
-      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.6/mijia-desktop-v1.3.6-windows-x64-portable.zip",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdTFLUlN1TjNnSFAxNjBUb1FqRnFvTUl0T3dsaVduQXZmOG9saTdOVDhHWXEyTjErSlhldlo0OUcrdkJZeFAyajRSdlBjSndYMXUwM3Z4TElQS1VhSHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzIzNTE4CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjYtd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjYKbnAvdVZMK1pudGZRcUJ3SUVWOTV3MFBxNHBmUlplTVRWZHVKTXdkcVdyWTV5MzhSbnBqbGx3b0QxeFBhUkV5eDdoNG92ZXFJOE56K3UzVkhaRUUxQ0E9PQo="
+      "url": "https://github.com/chuYL666/mijia-win/releases/download/v1.3.7/mijia-desktop-v1.3.7-windows-x64-portable.zip",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUTFNOTmZJMnFMdS9hUFAxRTdETE1XdU5zWW13MWQxVlFmUnh5SmVlRTJxOStUREdwelkrM1V5M25OOVdMekRXUzJZTktHbCt0amMzdFI4QUpZeVZZTXE3UUVzNzN0eGc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MDQ1CWZpbGU6bWlqaWEtZGVza3RvcC12MS4zLjctd2luZG93cy14NjQtcG9ydGFibGUuemlwCXZlcnNpb246MS4zLjcKTHlWS1JxTjdPUVo3R0d5TUZ5MGZUMXVST1hUdmI5Y1NVekthaENEUlhzdnFYcGRDRE45N3Z1Nldrbm12Y0VEaDZ1TEsvYVl6b3Ayb2ZzaUFZQ3hzQ1E9PQo="
     }
   }
 }
