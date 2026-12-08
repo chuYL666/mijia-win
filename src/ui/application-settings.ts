@@ -11,7 +11,7 @@ import {settingsContentIcon,settingsCopy,settingsGroup,settingsSwitch} from './s
 import appIconUrl from '../assets/brand/app-icon-blue.svg?url';
 import './settings-mcp.css';
 import {showToast} from './toast';
-import {updateCheckMessage} from '../update-feedback';
+import {updateCheckMessage,updateTransferText} from '../update-feedback';
 import {AssistantAuthorizationController} from '../assistant-authorization';
 import {assistantAuthorization} from './assistant-authorization';
 import {microphoneChoices,storeMicrophoneId,storedMicrophoneId} from '../microphone-devices';
@@ -51,7 +51,7 @@ export class ApplicationSettingsController{
   if(status.state==='downloading'){
    const progress=element('progress','settings-update-progress');progress.setAttribute('aria-label','更新下载进度');
    if(status.totalBytes){progress.max=status.totalBytes;progress.value=Math.min(status.downloadedBytes,status.totalBytes);}
-   result.append(progress,element('small','settings-update-checked',`${(status.downloadedBytes/1048576).toFixed(1)} MB${status.totalBytes?` / ${(status.totalBytes/1048576).toFixed(1)} MB`:''}`));
+   result.append(progress,element('small','settings-update-checked',updateTransferText(status)||'正在连接更新源…'));
   }
   const overview=element('div','settings-about-update',result),actions=element('div','settings-about-actions');
   if(status.canInstall){

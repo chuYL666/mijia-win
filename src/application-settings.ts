@@ -17,6 +17,6 @@ export interface ApplicationSettingsView{
 export interface AppUpdateStatus{
  revision:number;state:'idle'|'checking'|'current'|'available'|'downloading'|'ready'|'installing'|'error';
  currentVersion:string;latestVersion:string|null;downloadUrl:string|null;notes:string|null;checkedAt:string|null;
- downloadedBytes:number;totalBytes:number|null;message:string;packageKind:'installer'|'portable';supported:boolean;canInstall:boolean;canDownload:boolean;
+ downloadedBytes:number;totalBytes:number|null;source:string|null;speed:number|null;message:string;packageKind:'installer'|'portable';supported:boolean;canInstall:boolean;canDownload:boolean;
 }
 export interface AppUpdateResult{id:string;previousVersion:string;version:string;notes:string}

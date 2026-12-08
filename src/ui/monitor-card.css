@@ -1,11 +1,12 @@
-/* The monitor tile inherits every device-card rule; only the artwork differs. */
-.monitor-card .monitor-artwork { position:relative; overflow:visible; }
-.monitor-card .monitor-art-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); gap:3px; width:100%; height:100%; border-radius:10px; background:#0f1b2233; padding:3px; }
-.monitor-card .monitor-art-cell { width:100%; height:100%; min-width:0; min-height:0; border-radius:6px; background:#ffffff59; color:var(--text-secondary,#6d8594); overflow:hidden; }
-.monitor-card .monitor-art-cell .icon { width:78%; height:78%; stroke-width:1.4; }
-.monitor-card .monitor-art-cell .device-product-image { width:100%; height:100%; object-fit:contain; }
-.monitor-card .monitor-art-empty { display:grid; place-items:center; opacity:.4; }
-.monitor-card .monitor-art-empty .icon { width:60%; height:60%; }
-.monitor-card .monitor-count { position:absolute; inset-block-end:-2px; inset-inline-end:-4px; display:grid; place-items:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:#147a66; color:#fff; font-size:11px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums; }
-.monitor-card.offline .monitor-count { background:#7d858c; }
-.monitor-card .monitor-art-grid .monitor-art-cell .device-artwork { width:100%; height:100%; }
+/* 监控九宫格是入口卡片：尺寸、标题、状态点全部沿用设备卡，只有图案不同。 */
+.monitor-card .monitor-artwork { position:relative; display:block; overflow:hidden; }
+.monitor-card .monitor-art-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(2,minmax(0,1fr)); gap:3px; width:100%; height:100%; }
+.monitor-card .monitor-art-cell { display:grid; place-items:center; min-width:0; min-height:0; overflow:hidden; border-radius:8px; background:var(--surface-subtle,#eef2f6); }
+/* 卡片尺寸由 --card-art 决定，格内缩略图必须撑满自己的格子而不是跟着它一起放大。 */
+.monitor-card .monitor-art-cell .device-artwork,
+.monitor-card .monitor-art-cell .device-product-image { width:100%!important; height:100%!important; }
+.monitor-card .monitor-art-cell .device-product-image { object-fit:contain; }
+.monitor-card .monitor-art-cell .icon { width:66%!important; height:66%!important; stroke-width:1.5; }
+.monitor-card .monitor-art-empty { opacity:.42; }
+.monitor-card .monitor-art-empty .icon { width:52%!important; height:52%!important; }
+.monitor-card.offline .monitor-art-cell { opacity:.55; }

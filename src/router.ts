@@ -31,6 +31,13 @@ export function routerSpeed(value:number|null|undefined):{value:string;unit:stri
  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<0)return{value:'--',unit:''};
  return value>=1000000?{value:(value/1000000).toFixed(0),unit:'MB/S'}:{value:(value/1000).toFixed(0),unit:'KB/S'};
 }
+/** WAN 速率给卡片用的一行文案；路由器上报的是字节/秒。 */
+export function routerRateText(value:number|null|undefined):string|undefined{
+ if(typeof value!=='number'||!Number.isFinite(value)||value<0)return;
+ if(value>=1000000)return `${(value/1000000).toFixed(1)} MB/s`;
+ if(value>=1000)return `${Math.round(value/1000)} KB/s`;
+ return `${Math.round(value)} B/s`;
+}
 export class RouterState {
  report?:RouterReport;error?:AppError;loading=false;
  private epoch=0;private context?:DeviceContext;private scope='';private timer?:ReturnType<typeof setTimeout>;

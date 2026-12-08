@@ -1,6 +1,8 @@
 import {isTauri} from '@tauri-apps/api/core';
+import {listen} from '@tauri-apps/api/event';
 import {api} from '../api';
 import type {AppUpdateStatus} from '../application-settings';
+import {updateTransferText} from '../update-feedback';
 import {button,element} from './dom';
 import './app-update-result.css';
 
@@ -41,16 +43,34 @@ export async function showUpdateAvailable(status:AppUpdateStatus,options:{manual
  dialog.append(content);
 
  const error=element('p','app-update-result-error');error.hidden=true;error.setAttribute('role','alert');
- const close=()=>{overlay.remove();open=false;if(root)root.inert=wasInert;if(previous instanceof HTMLElement&&previous.isConnected)previous.focus({preventScroll:true});};
+ // Live “来源 / 速度 / 已下载” line: the download can be tens of megabytes, so a
+ // frozen button with no feedback reads as a hang.
+ const transfer=element('p','app-update-transfer');transfer.hidden=true;transfer.setAttribute('aria-live','polite');
+ const unlisteners:(()=>void)[]=[];
+ const close=()=>{for(const stop of unlisteners)try{stop();}catch{/* 已释放 */}unlisteners.length=0;overlay.remove();open=false;if(root)root.inert=wasInert;if(previous instanceof HTMLElement&&previous.isConnected)previous.focus({preventScroll:true});};
  const later=button('稍后','app-update-result-button',close);
  let primary:HTMLButtonElement;
  if(status.canDownload){
   primary=button('立即更新','app-update-result-button app-update-result-primary',()=>{
    if(primary.disabled)return;
    primary.disabled=true;primary.textContent='正在下载更新…';
-   void api.startAppUpdate().catch(()=>{
-    primary.disabled=false;primary.textContent='立即更新';
-    error.textContent='更新未能开始，请稍后在设置中重试。';error.hidden=false;
+   transfer.hidden=false;transfer.textContent='正在连接更新源…';
+   void listen<AppUpdateStatus>('desktop-update-state',event=>{
+    const next=event.payload;
+    if(next.state==='downloading'){
+     const progress=updateTransferText(next);
+     transfer.textContent=next.message.includes('切换')?`${next.message}${progress?` ${progress}`:''}`:progress||'正在下载更新…';
+    }else if(next.state==='ready'||next.state==='installing'){
+     transfer.textContent='下载完成，正在安装并重启…';
+    }else if(next.state==='error'){
+     transfer.hidden=true;primary.disabled=false;primary.textContent='立即更新';
+     error.textContent=next.message||'更新未能完成，请稍后在设置中重试。';error.hidden=false;
+    }
+   }).then(stop=>{if(overlay.isConnected)unlisteners.push(stop);else stop();}).catch(()=>{});
+   void api.startAppUpdate().catch((reason:unknown)=>{
+    primary.disabled=false;primary.textContent='立即更新';transfer.hidden=true;
+    error.textContent=typeof reason==='object'&&reason!==null&&'message'in reason?String((reason as {message:unknown}).message):'更新未能开始，请稍后在设置中重试。';
+    error.hidden=false;
    });
   });
  }else{
@@ -63,7 +83,7 @@ export async function showUpdateAvailable(status:AppUpdateStatus,options:{manual
    });
   });
  }
- dialog.append(element('footer','app-update-result-footer',error,element('div','app-update-result-actions',later,primary)));
+ dialog.append(element('footer','app-update-result-footer',error,transfer,element('div','app-update-result-actions',later,primary)));
  dialog.addEventListener('keydown',event=>{
   event.stopPropagation();
   if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}

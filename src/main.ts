@@ -65,7 +65,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {RouterState,routerPageEligible} from './router';
+import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
 import type {HomeCardEntry,HomeCardIntent,HomeCardReport} from './types';
@@ -227,7 +227,7 @@ export class App {
       if(this.context?.did===panel.did){this.acceptPanel(panel,this.propertyOps.version,false,Date.now());this.panelIsCached=false;}
     },error=>this.handleSessionError(error));
     this.scenes = new HomeScenesState({list:this.transport.homeScenes,run:this.transport.runHomeScene,panel:this.transport.devicePanel,history:this.transport.sensorHistory,write:(device,intent)=>this.writeSceneDevice(device,intent),refresh:()=>this.refreshVisibleState()},()=>this.updateHomeScenes(),error=>this.handleSessionError(error));
-    this.router = new RouterState(this.transport.routerOverview,()=>{if(this.context)this.render(true);},error=>this.handleSessionError(error));
+    this.router = new RouterState(this.transport.routerOverview,()=>{if(this.context)this.render(true);else this.patchRouterRates();},error=>this.handleSessionError(error));
     this.speaker = new SpeakerState({read:this.transport.speakerPlayer,change:(context,change)=>
       submitPanelControl(context,()=>this.transport.changeSpeaker(context,change)),action:(context,action)=>
       submitPanelControl(context,()=>this.transport.runAction(context,action.siid,action.aiid,[]))},
@@ -843,6 +843,7 @@ export class App {
     const popupKey=popups.map(node=>node.className).join('|');
     if(this.motionFromInteraction&&popupKey!==this.popupKey)for(const popup of popups)enter(popup,'popup');
     this.popupKey=popupKey;
+    this.syncHomeRouterRates();
   }
 
   private renderLogin(): HTMLElement {
@@ -1137,22 +1138,26 @@ export class App {
     const focusedDid=active?.closest<HTMLElement>('.device-card')?.dataset.deviceId,focusedShortcut=active?.classList.contains('device-shortcut');
     const old=new Map([...grid.children].map(node=>[(node as HTMLElement).dataset.deviceId,node as HTMLElement]));
     const retained=new Set<HTMLElement>();
-    devices.forEach((device,index)=>{
-      const previous=old.get(device.did),signature=JSON.stringify(device);
-      const node=previous&&this.homeCardBindings.get(previous)===signature?previous:this.renderDeviceCard(device);
-      if(previous&&node!==previous)preserveDeviceArtwork(previous,node);
-      retained.add(node);const current=grid.children[index];if(current!==node)grid.insertBefore(node,current??null);
-    });
-    // The monitor tile is not a device card: it is appended after the last device
-    // so index-based insertion above never shifts it into a device position.
+    // The monitor tile is not a device card and always owns the first cell, so it
+    // is grafted in before the device loop and every device shifts right by one.
     const monitor=grid.querySelector<HTMLElement>(':scope > .monitor-card');
     let monitorNode:HTMLElement|undefined;
     if(monitorActive){
       const signature=this.monitorDevices().map(device=>`${device.did}:${device.online?1:0}`).join(',');
       monitorNode=monitor&&this.monitorCardSignature===signature?monitor:this.renderMonitorCard();
       if(monitor&&monitorNode!==monitor)monitor.remove();
-      grid.append(monitorNode);retained.add(monitorNode);
     }else monitor?.remove();
+    if(monitorNode){
+      retained.add(monitorNode);
+      if(grid.firstElementChild!==monitorNode)grid.insertBefore(monitorNode,grid.firstElementChild);
+    }
+    const offset=monitorNode?1:0;
+    devices.forEach((device,index)=>{
+      const previous=old.get(device.did),signature=JSON.stringify(device);
+      const node=previous&&this.homeCardBindings.get(previous)===signature?previous:this.renderDeviceCard(device);
+      if(previous&&node!==previous)preserveDeviceArtwork(previous,node);
+      retained.add(node);const current=grid.children[index+offset];if(current!==node)grid.insertBefore(node,current??null);
+    });
     for(const node of [...grid.children])if(!retained.has(node as HTMLElement))node.remove();
     if(home)home.scrollTop=scrollTop;
     if(active){
@@ -1161,7 +1166,7 @@ export class App {
       const target=active.isConnected?active:replacement??grid.parentElement;
       if(target&&document.activeElement!==target)target.focus({preventScroll:true});
     }
-    sizeDeviceGrid(grid,monitorNode?[...devices.map(d=>d.did),MONITOR_CARD_ID]:devices.map(d=>d.did));this.homeCardChanged();return true;
+    sizeDeviceGrid(grid,this.gridOrder(devices.map(d=>d.did)));this.syncHomeRouterRates();this.homeCardChanged();return true;
   }
 
   private renderWorkspace(): HTMLElement {
@@ -1231,9 +1236,10 @@ export class App {
     else if (!this.filteredDevices().length && !this.monitorCardActive()) content.append(emptyState('暂无设备','可切换房间，或在设置中查看隐藏的设备。',null));
     else {
       const grid = element('div', 'device-grid');
-      queueMicrotask(()=>sizeDeviceGrid(grid));
-      for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
+      queueMicrotask(()=>sizeDeviceGrid(grid,this.gridOrder(this.filteredDevices().map(device=>device.did))));
+      // 监控卡固定排在第一格，所以先落它，设备从第二格开始排。
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
+      for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
     }
     main.append(content);
@@ -1461,13 +1467,54 @@ export class App {
     if(!preferences||!this.session?.loggedIn)return [];
     return localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],'*',preferences,false,this.homeCards?.cards).filter(monitorEligible);
   }
+  /** The monitor tile leads the packing order so it always owns the first cell. */
+  private gridOrder(ids:string[]):string[]{
+    return this.monitorCardActive()?[MONITOR_CARD_ID,...ids]:ids;
+  }
+  /**
+   * 首页路由器卡片显示实时上下行：和路由器页共用同一个 RouterState 会话，
+   * 面板打开时由面板自己驱动，这里只负责首页那一次轮询。
+   */
+  private syncHomeRouterRates():void{
+    if(this.context||this.settingsOpen||this.roomId==='@scenes'||this.session?.loggedIn!==true){
+      if(!this.context&&!this.settingsOpen)this.router.close();
+      return;
+    }
+    const snapshot=this.snapshot;
+    const device=snapshot?.devices.find(candidate=>candidate.online&&routerPageEligible(candidate,undefined));
+    if(!snapshot||!device){this.router.close();return;}
+    const context={homeId:snapshot.homeId,generation:snapshot.generation,did:device.did};
+    this.router.bind(context,JSON.stringify([this.session?.region,this.session?.userId]));
+    // RouterState 自己每 10 秒续一次；这里只在还没有报告时起个头，避免每次
+    // 渲染都再打一次网关。
+    if(this.router.report?.did!==device.did)void this.router.load(context);
+  }
+  private routerRateCaption(did:string):string|undefined{
+    const report=this.router.report;
+    if(!report||report.did!==did)return;
+    const down=routerRateText(report.downloadBps),up=routerRateText(report.uploadBps);
+    if(!down&&!up)return;
+    return [down?`下载 ${down}`:'',up?`上传 ${up}`:''].filter(Boolean).join(' · ');
+  }
+  /** 速率每 10 秒变一次，只改副标题文字，避免整张卡片重绘闪一下。 */
+  private patchRouterRates():void{
+    const report=this.router.report;if(!report)return;
+    const caption=this.routerRateCaption(report.did);if(!caption)return;
+    for(const card of this.root.querySelectorAll<HTMLElement>('.home-screen .device-card')){
+      if(card.dataset.deviceId!==report.did)continue;
+      const room=card.querySelector<HTMLElement>('.device-room');
+      if(room&&room.textContent!==caption)room.textContent=caption;
+    }
+  }
   private monitorCardActive():boolean{
     return !this.arrangement&&!this.drag.active&&this.monitorDevices().length>0;
   }
   private renderMonitorCard():HTMLElement{
     const devices=this.monitorDevices();
     this.monitorCardSignature=devices.map(device=>`${device.did}:${device.online?1:0}`).join(',');
-    return monitorCardView({devices,size:'large',running:this.monitorRunning,open:()=>{
+    // Same footprint as any other device card: the wall is an entry point, not a
+    // banner. A large tile would eat two columns the moment it is added.
+    return monitorCardView({devices,size:'medium',running:this.monitorRunning,open:()=>{
       if(this.arrangement||this.drag.active||this.monitorOpening)return;
       void this.beginMonitor();
     }});
@@ -1612,6 +1659,8 @@ export class App {
   }
 
   private deviceCardCaption(device:Device):string {
+    const rates=this.routerRateCaption(device.did);
+    if(rates)return rates;
     const status=this.homeCards?.statuses?.find(s=>s.did===device.did),intents:DisplayIntent[]=this.cardPropertyIntents(device.did);
     const template=this.templateCards?.sessions.get(device.did);
     intents.push(...this.switchGroups?.get(device.did)?.displayIntents??[],...template?.confirmedCaption(status?.revision)??[],...template?.displayIntents??[]);

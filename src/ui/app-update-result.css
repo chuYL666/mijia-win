@@ -18,4 +18,5 @@
 .app-update-result-primary:hover:not(:disabled){background:#1d4ed8}
 .app-update-result-button:disabled{opacity:.55;cursor:default}
 .app-update-result-error{margin:0 0 12px;color:var(--status-error,#b42318);font-size:13px;line-height:20px}
+.app-update-transfer{margin:0 0 12px;color:var(--text-secondary,#667085);font-size:13px;line-height:20px;font-variant-numeric:tabular-nums}
 @media(max-width:600px){.app-update-backdrop{padding:16px}.app-update-result-heading{padding:20px 20px 14px}.app-update-result-heading h2{font-size:20px;line-height:28px}.app-update-result-content{padding-inline:20px}.app-update-result-footer{padding:14px 20px 20px}.app-update-result-actions{gap:8px}.app-update-result-button{padding-inline:12px}}

@@ -24,14 +24,13 @@ export function monitorCardView(o:{devices:Device[];size?:CardSize;running:boole
  const art=element('span','device-artwork monitor-artwork');
  const wall=element('span','monitor-art-grid');
  const shown=o.devices.slice(0,4);
- for(const device of shown)wall.append(deviceArtwork(device,'monitor-art-cell'));
+ for(const device of shown)wall.append(element('span','monitor-art-cell',deviceArtwork(device,'monitor-face')));
  while(wall.childElementCount<4)wall.append(element('span','monitor-art-cell monitor-art-empty',officialIcon('grid')));
  art.append(wall);
  const status=element('span',`device-status${online?' is-online':''}`,element('span','status-dot'));
  status.setAttribute('aria-hidden','true');
- const count=element('span','monitor-count',String(o.devices.length));
- count.setAttribute('aria-hidden','true');
- art.append(count);
+ // The camera count lives in the caption only: a badge on the artwork used to
+ // overlap the thumbnails, and the second line already states it.
  const caption=[`${o.devices.length} 台摄像头`,online?`${online} 台在线`:`全部离线`].join(' · ');
  card.append(entrance,element('div','device-card-content',
   element('div','device-card-top',art,status),

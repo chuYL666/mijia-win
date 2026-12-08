@@ -16,6 +16,10 @@ pub mod portable;
 pub mod result;
 const REPOSITORY: &str = "chuYL666/mijia-win";
 const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
+/// GitHub's asset CDN can stall for minutes in mainland China while the mirror
+/// keeps serving. A source that stops sending data for this long is abandoned
+/// in favour of the other mirror instead of leaving the user on a frozen bar.
+const STALL: Duration = Duration::from_secs(10);
 /// The household download site mirrors every release asset under `gh/`, which is
 /// usually much faster than the GitHub asset CDN in mainland China. The share
 /// code is the site's public gate; it is part of the URL, not a credential.
@@ -51,6 +55,10 @@ pub struct Status {
     pub checked_at: Option<String>,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
+    /// 当前实际使用的下载源：`下载站` 或 `GitHub`，未开始下载时为空。
+    pub source: Option<String>,
+    /// 最近一次测得的下载速度（字节/秒），下载结束或失败后清空。
+    pub speed: Option<u64>,
     pub message: String,
     pub package_kind: &'static str,
     pub supported: bool,
@@ -192,6 +200,8 @@ impl Updates {
             checked_at: None,
             downloaded_bytes: 0,
             total_bytes: None,
+            source: None,
+            speed: None,
             message: if supported {
                 "尚未检查更新"
             } else {
@@ -411,6 +421,8 @@ impl Updates {
             s.message = "正在检查更新…".into();
             s.downloaded_bytes = 0;
             s.total_bytes = None;
+            s.source = None;
+            s.speed = None;
             s.can_download = false;
             s.latest_version = None;
             s.notes = None;
@@ -478,6 +490,8 @@ impl Updates {
             s.state = "downloading";
             s.downloaded_bytes = 0;
             s.total_bytes = None;
+            s.source = None;
+            s.speed = None;
             s.message = "正在下载更新…".into();
         });
         let result = self.download_bytes(app, &update).await;
@@ -498,10 +512,66 @@ impl Updates {
             }
         }
     }
+    /// 主源加备用镜像。两个地址都由同一个发布包名推导，签名覆盖的是同一份
+    /// 字节，所以换源后仍然可以用原来的清单校验。
+    fn package_sources(&self, update: &Update) -> Vec<(&'static str, url::Url)> {
+        let url = &update.download_url;
+        let name = url.path().rsplit('/').next().unwrap_or_default().to_string();
+        let mirrored = site_asset(url);
+        let mut sources = vec![(if mirrored { "下载站" } else { "GitHub" }, url.clone())];
+        let version = update.version.trim_start_matches('v');
+        let alternate = if mirrored {
+            format!("https://github.com/{REPOSITORY}/releases/download/v{version}/{name}")
+        } else {
+            site_url(&name)
+        };
+        if let Ok(parsed) = url::Url::parse(&alternate) {
+            sources.push((if mirrored { "GitHub" } else { "下载站" }, parsed));
+        }
+        sources
+    }
     async fn download_bytes(&self, app: &tauri::AppHandle, update: &Update) -> Result<Vec<u8>> {
+        let sources = self.package_sources(update);
+        let mut failure = None;
+        for (index, (label, url)) in sources.iter().enumerate() {
+            if index > 0 {
+                let previous = sources[index - 1].0;
+                let message = format!("{previous}下载受阻，已自动切换{label}继续…");
+                self.change(app, |s| {
+                    s.downloaded_bytes = 0;
+                    s.total_bytes = None;
+                    s.speed = None;
+                    s.message = message;
+                });
+            }
+            match self.fetch_package(app, url, label).await {
+                Ok(bytes) if update.verify(&bytes).is_ok() => return Ok(bytes),
+                Ok(_) => {
+                    failure.get_or_insert_with(|| issue("更新包签名校验失败，已阻止安装。"));
+                }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        self.change(app, |s| {
+            s.speed = None;
+            s.source = None;
+        });
+        Err(failure.unwrap_or_else(|| issue("更新包下载失败，请检查网络后重试。")))
+    }
+    /// 只读一个源：连续 [`STALL`] 秒收不到数据就放弃，让调用方换镜像；期间
+    /// 每 250 毫秒上报已下载字节与平滑后的速度。
+    async fn fetch_package(
+        &self,
+        app: &tauri::AppHandle,
+        url: &url::Url,
+        label: &'static str,
+    ) -> Result<Vec<u8>> {
+        self.change(app, |s| s.source = Some(label.to_string()));
         let mut response = self
             .client
-            .get(update.download_url.clone())
+            .get(url.clone())
             .send()
             .await
             .map_err(|_| issue("更新下载失败，请检查网络后重试。"))?;
@@ -513,26 +583,45 @@ impl Updates {
             return Err(issue("更新包超过允许大小。"));
         }
         self.change(app, |s| s.total_bytes = total);
-        let mut bytes = Vec::new();
+        let mut bytes: Vec<u8> = Vec::with_capacity(total.unwrap_or_default() as usize);
         let mut emitted = Instant::now();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| issue("更新下载中断，请重试。"))?
-        {
+        let mut window = Instant::now();
+        let mut mark = 0u64;
+        let mut speed = 0f64;
+        loop {
+            let chunk = match tokio::time::timeout(STALL, response.chunk()).await {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(Ok(None)) => break,
+                Ok(Err(_)) => return Err(issue("更新下载中断，请重试。")),
+                Err(_) => return Err(issue("下载源超过 10 秒没有数据。")),
+            };
             if bytes.len() as u64 + chunk.len() as u64 > MAX_PACKAGE {
                 return Err(issue("更新包超过允许大小。"));
             }
             bytes.extend_from_slice(&chunk);
             if emitted.elapsed() >= Duration::from_millis(250) {
-                self.change(app, |s| s.downloaded_bytes = bytes.len() as u64);
+                let elapsed = window.elapsed().as_secs_f64().max(0.001);
+                let sample = (bytes.len() as u64 - mark) as f64 / elapsed;
+                speed = if speed <= 0.0 {
+                    sample
+                } else {
+                    speed * 0.6 + sample * 0.4
+                };
+                let downloaded = bytes.len() as u64;
+                let reported = speed.round() as u64;
+                self.change(app, |s| {
+                    s.downloaded_bytes = downloaded;
+                    s.speed = Some(reported);
+                });
                 emitted = Instant::now();
+                window = Instant::now();
+                mark = downloaded;
             }
         }
-        update
-            .verify(&bytes)
-            .map_err(|_| issue("更新包签名校验失败，已阻止安装。"))?;
-        self.change(app, |s| s.downloaded_bytes = bytes.len() as u64);
+        self.change(app, |s| {
+            s.downloaded_bytes = bytes.len() as u64;
+            s.speed = None;
+        });
         Ok(bytes)
     }
     pub fn ready(&self) -> bool {
