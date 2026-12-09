@@ -28,6 +28,19 @@ import {showToast} from './ui/toast';
 import {isTauri,invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {adoptFullscreen} from './desktop-fullscreen';
+
+/** 「在线设备」清单里的勾选：同时决定首页设备图标卡片只显示在线/离线还是全部。 */
+const HOME_STATUS_KEY='mijia.home-status-filter.v1';
+function readHomeStatusFilter():DashboardStatusFilter{
+ try{
+  const raw=localStorage.getItem(HOME_STATUS_KEY);
+  if(raw){const value=JSON.parse(raw);if(typeof value?.online==='boolean'&&typeof value?.offline==='boolean')return {online:value.online,offline:value.offline};}
+ }catch{/* 坏数据就恢复全选 */}
+ return {online:true,offline:true};
+}
+function writeHomeStatusFilter(show:DashboardStatusFilter):void{
+ try{localStorage.setItem(HOME_STATUS_KEY,JSON.stringify(show));}catch{/* 存不下也只影响下次启动 */}
+}
 import {dismissOnBackdrop} from './ui/dialog-dismiss';
 import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
@@ -66,7 +79,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardStatusFilter,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -421,6 +434,7 @@ export class App {
   private snapshot: HomeSnapshot | undefined;
   private homeEpoch = 0;
   private homeCards:HomeCardReport|undefined;
+  private homeStatusFilter:DashboardStatusFilter=readHomeStatusFilter();
   private scenesView=new HomeScenesView();
   private scenes:HomeScenesState;
   private router:RouterState;
@@ -1500,8 +1514,11 @@ export class App {
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
+    // 「在线设备」清单的勾选同时作用于这里：21 台在线 / 10 台离线就是首页图标卡片的范围。
+    const status=this.homeStatusFilter;
+    const shown=devices.filter(device=>status[device.online?'online':'offline']);
     // Cameras collapse into one monitor tile; the wall stays the only camera view.
-    return this.monitorCardActive()?devices.filter(device=>!monitorEligible(device)):devices;
+    return this.monitorCardActive()?shown.filter(device=>!monitorEligible(device)):shown;
   }
   /** Every eligible camera of this household, independent of the selected room. */
   private monitorDevices():Device[]{
@@ -1613,7 +1630,7 @@ export class App {
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did)});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.homeStatusFilter={...show};writeHomeStatusFilter(this.homeStatusFilter);this.render();}});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;
