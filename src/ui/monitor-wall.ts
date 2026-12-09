@@ -10,6 +10,7 @@ import {dismissOnBackdrop,dismissOutsideMenu} from './dialog-dismiss';
 import './monitor-wall.css';
 import {selectedMonitorMembers,type MonitorCatalog} from '../monitor-catalog';
 import {cameraLensCount} from '../camera-profiles';
+import {deviceVisible,readDeviceStatusFilter,type DeviceStatusFilter} from '../device-status-filter';
 type WallScope=Pick<MonitorContext,'allHomes'|'memberHomes'|'homeNames'>;
 type WallSelection={snapshot:HomeSnapshot;excluded:readonly string[];scope?:WallScope;account?:string};
 
@@ -30,6 +31,8 @@ export class MonitorWall {
  private pageRequest?:number;
  private presetKey?:string;private preferredPreset?:MonitorPreset;private maxPreset:MonitorPreset=4;private preset:MonitorPreset=4;
  private visibleKey?:string;private chosenDids?:Set<string>;private picker?:HTMLDialogElement;
+ /** 在线/离线筛选：与首页设备图标卡片共用同一份偏好。 */
+ private statusFilter:DeviceStatusFilter=readDeviceStatusFilter();
  private deferredRoster=false;
  private fullscreenTile?:{tile:Tile;events:AbortController};
  private splitMenu?:{node:HTMLElement;host:HTMLElement;returnTo:HTMLElement;x:number;y:number;cleanup:()=>void};
@@ -57,6 +60,14 @@ export class MonitorWall {
  }
  get active():boolean{return this.enabled;}
  get blocksSuspension():boolean{return this.detailOpening||!!this.detail?.closing||[...this.tiles.values()].some(tile=>tile.blocksSuspension);}
+ /** 当前在线/离线筛选。 */
+ get status():DeviceStatusFilter{return this.statusFilter;}
+ /** 切换在线/离线筛选：立刻重排九宫格，并记住这份选择。 */
+ setStatusFilter(show:DeviceStatusFilter):void{
+  this.statusFilter={...show};
+  this.page=0;this.pageRequest=0;
+  this.refreshSelection();
+ }
  updateAll(view:MonitorCatalog):void {
   const members=selectedMonitorMembers(view);
   const memberHomes=Object.fromEntries(members.map(({home,device})=>[device.did,home.id]));
@@ -66,7 +77,8 @@ export class MonitorWall {
  update(snapshot:HomeSnapshot,excluded:readonly string[],scope?:WallScope,account?:string):void {
   this.selection={snapshot,excluded,scope,account};
   const excludedIds=new Set(excluded);
-  const eligible=snapshot.devices.filter(d=>monitorEligible(d)&&!excludedIds.has(d.did));
+  // 在线/离线筛选与首页图标卡片共用同一份偏好：只看在线时离线的摄像头不进九宫格。
+  const eligible=snapshot.devices.filter(d=>monitorEligible(d)&&!excludedIds.has(d.did)&&deviceVisible(d,this.statusFilter));
   // 勾选过就只显示勾选的那些；没勾过（没有存储）就是全部。
   const chosen=this.chosenDids;
   const byId=new Map((chosen?eligible.filter(d=>chosen.has(d.did)):eligible).map(device=>[device.did,device]));
@@ -217,7 +229,7 @@ export class MonitorWall {
   const plan=this.selection;
   if(!plan)return {visible:0,total:0};
   const excluded=new Set(plan.excluded);
-  const total=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did)).length;
+  const total=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did)&&deviceVisible(device,this.statusFilter)).length;
   return {visible:this.order.length,total};
  }
  /** 勾选要显示哪几台摄像头；勾一下立即生效并记住，下次打开还是这份选择。 */
@@ -229,9 +241,11 @@ export class MonitorWall {
   if(this.fullscreenActive())await this.leaveFullscreen();
   if(!this.enabled)return;
   const excluded=new Set(plan.excluded);
-  const devices=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did));
+  // 只列出当前筛选下的摄像头（只看在线时离线的不在这里），否则计数会和九宫格对不上。
+  const devices=plan.snapshot.devices.filter(device=>monitorEligible(device)&&!excluded.has(device.did)&&deviceVisible(device,this.statusFilter));
   if(!devices.length)return;
   this.picker?.remove();
+  // chosen 保留池外的旧选择，切回「全部」时它们还会回来。
   const chosen=new Set(this.chosenDids??devices.map(device=>device.did));
   const dialog=document.createElement('dialog');
   dialog.className='monitor-picker';
@@ -239,13 +253,14 @@ export class MonitorWall {
   const title=element('div','monitor-picker-title');
   const list=element('div','monitor-picker-list');
   const boxes=new Map<string,HTMLInputElement>();
+  const selectedCount=()=>devices.filter(device=>chosen.has(device.did)).length;
   const sync=()=>{
-   title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
+   title.textContent=`选择摄像头（${selectedCount()}/${devices.length}）`;
    this.chosenDids=new Set(chosen);
    writeMonitorVisible(this.visibleKey,[...chosen]);
    this.page=0;this.pageRequest=0;this.refreshSelection();
   };
-  title.textContent=`选择摄像头（${chosen.size}/${devices.length}）`;
+  title.textContent=`选择摄像头（${selectedCount()}/${devices.length}）`;
   for(const device of devices){
    const box=document.createElement('input');
    box.type='checkbox';
@@ -260,7 +275,7 @@ export class MonitorWall {
    list.append(element('label','monitor-picker-row',box,name,room));
   }
   const all=button('全选','monitor-picker-action',()=>{for(const device of devices)chosen.add(device.did);for(const box of boxes.values())box.checked=true;sync();});
-  const none=button('全不选','monitor-picker-action',()=>{chosen.clear();for(const box of boxes.values())box.checked=false;sync();});
+  const none=button('全不选','monitor-picker-action',()=>{for(const device of devices)chosen.delete(device.did);for(const box of boxes.values())box.checked=false;sync();});
   const done=button('完成','monitor-picker-action monitor-picker-done',()=>dialog.close());
   const actions=element('div','monitor-picker-actions',all,none,done);
   dialog.append(title,list,actions);

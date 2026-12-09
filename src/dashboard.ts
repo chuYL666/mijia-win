@@ -2,6 +2,7 @@ import './ui/dashboard.css';
 import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
+import type {DeviceStatusFilter} from './device-status-filter';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -367,7 +368,9 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
 }
 
 export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater}
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string}
+/** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
+export type DashboardStatusFilter=DeviceStatusFilter;
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -403,7 +406,7 @@ let sheet:HTMLElement|undefined;
 /** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
 export function closeDeviceSheet():void{sheet?.remove();sheet=undefined;}
 
-function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),filter=false):void{
+function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),filter=false,status?:DashboardStatusFilter,onStatusChange?:((show:DashboardStatusFilter)=>void)):void{
  closeDeviceSheet();
  const overlay=element('div','dashboard-sheet');
  const panel=element('section','dashboard-sheet-panel');
@@ -441,7 +444,7 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),
   // 在线/离线勾选：默认全选，勾掉哪一类就隐藏哪一类，用来快速区分在线和离线设备。
   const onlineDevices=devices.filter(device=>device.online);
   const offlineDevices=devices.filter(device=>!device.online);
-  const show={online:true,offline:true};
+  const show={...(status??{online:true,offline:true})};
   const renderList=()=>{
    list.replaceChildren();
    const visible=devices.filter(device=>device.online?show.online:show.offline);
@@ -463,7 +466,7 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),
    };
    item.append(tick,element('span','dashboard-sheet-filter-label',`${label} ${total}`));
    sync();
-   item.addEventListener('click',()=>{show[key]=!show[key];sync();renderList();});
+   item.addEventListener('click',()=>{show[key]=!show[key];sync();renderList();onStatusChange?.({...show});});
    return item;
   };
   filterBar.append(
@@ -574,7 +577,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
    node.title=`查看${label}列表`;
-   node.addEventListener('click',()=>deviceSheet(label,devices,options.onOpenDevice,filter));
+   node.addEventListener('click',()=>deviceSheet(label,devices,options.onOpenDevice,filter,options.statusFilter,options.onDeviceStatusFilter));
   }
   return node;
  };

@@ -3,6 +3,7 @@ import './theme.css';
 import './ui/quiet-feedback.css';
 import {isTauri} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
+import {emit} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {api} from './api';
 import {normalizeError} from './logic';
@@ -12,6 +13,7 @@ import {MonitorWall} from './ui/monitor-wall';
 import {hasOpenDropdown,dropdownMenu} from './ui/dropdown';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import {element} from './ui/dom';
+import {deviceStatusFilter,deviceStatusMode,readDeviceStatusFilter,writeDeviceStatusFilter,type DeviceStatusFilter,type DeviceStatusMode} from './device-status-filter';
 import type {MonitorCatalog} from './monitor-catalog';
 
 setupDesktopFrame();
@@ -61,6 +63,51 @@ function openHomeMenu():void{
  homeDismiss=dismissOutsideMenu(homeButton,homeMenu,closeHomeMenu);
 }
 homeButton.addEventListener('click',event=>{event.stopPropagation();openHomeMenu();});
+
+/** 在线/离线筛选按钮：只看在线的摄像头，或者只看离线的。与首页设备卡片共用同一份偏好。 */
+const statusButton=element('button','desktop-monitor-action monitor-status-button','筛选');
+statusButton.type='button';
+statusButton.setAttribute('aria-haspopup','menu');
+statusButton.setAttribute('aria-expanded','false');
+statusButton.title='按在线状态筛选摄像头';
+(titleActions??wall.root).append(statusButton);
+let statusMenu:HTMLElement|undefined;
+let statusDismiss:()=>void=()=>{};
+let statusFilter=readDeviceStatusFilter();
+const STATUS_LABEL:Record<DeviceStatusMode,string>={all:'全部摄像头',online:'只看在线',offline:'只看离线'};
+function syncStatusButton():void{
+ statusButton.textContent=`筛选 · ${STATUS_LABEL[deviceStatusMode(statusFilter)]}`;
+}
+function closeStatusMenu():void{
+ statusDismiss();statusDismiss=()=>{};statusMenu?.remove();statusMenu=undefined;
+ statusButton.setAttribute('aria-expanded','false');
+}
+function openStatusMenu():void{
+ if(statusMenu){closeStatusMenu();return;}
+ if(hasOpenDropdown())return;
+ const modes:DeviceStatusMode[]=['all','online','offline'];
+ const current=deviceStatusMode(statusFilter);
+ statusMenu=dropdownMenu({label:'筛选摄像头',id:'monitor-status-menu',className:'monitor-status-menu',selection:true,
+  items:modes.map(mode=>({value:mode,label:STATUS_LABEL[mode],selected:mode===current})),
+  choose:value=>{
+   closeStatusMenu();
+   const mode=modes.find(item=>item===value);if(!mode)return;
+   applyStatusFilter(deviceStatusFilter(mode));
+  }});
+ document.body.append(statusMenu);
+ statusButton.setAttribute('aria-expanded','true');
+ statusDismiss=dismissOutsideMenu(statusButton,statusMenu,closeStatusMenu);
+}
+statusButton.addEventListener('click',event=>{event.stopPropagation();openStatusMenu();});
+/** 应用筛选：存偏好、九宫格立刻重排，并通知主窗口同步首页图标卡片。 */
+function applyStatusFilter(show:DeviceStatusFilter):void{
+ statusFilter={...show};
+ writeDeviceStatusFilter(statusFilter);
+ syncStatusButton();
+ wall.setStatusFilter(statusFilter);
+ void emit('device-status-filter-changed',statusFilter).catch(()=>{});
+}
+syncStatusButton();
 async function switchHome(homeId:string):Promise<void>{
  try{
   const catalog=await api.selectHome(homeId);
@@ -110,5 +157,15 @@ window.addEventListener('keydown',event=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)wall.close();else void load();});
 window.addEventListener('pagehide',()=>wall.close());
 void listen('monitor-window-refresh',()=>{void load();}).catch(()=>{});
+/** 主窗口改了在线/离线筛选：九宫格跟着变，两边始终一致。 */
+void listen<DeviceStatusFilter>('device-status-filter-changed',event=>{
+ const show=event.payload;
+ if(!show||typeof show.online!=='boolean'||typeof show.offline!=='boolean')return;
+ if(show.online===statusFilter.online&&show.offline===statusFilter.offline)return;
+ statusFilter={online:show.online,offline:show.offline};
+ writeDeviceStatusFilter(statusFilter);
+ syncStatusButton();
+ wall.setStatusFilter(statusFilter);
+}).catch(()=>{});
 setInterval(()=>void load(),REFRESH_MS);
 void load();
