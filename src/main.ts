@@ -27,20 +27,11 @@ import {showUpdateAvailable} from './ui/app-update-available';
 import {showToast} from './ui/toast';
 import {isTauri,invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
+import {emit} from '@tauri-apps/api/event';
 import {adoptFullscreen} from './desktop-fullscreen';
 
-/** 「在线设备」清单里的勾选：同时决定首页设备图标卡片只显示在线/离线还是全部。 */
-const HOME_STATUS_KEY='mijia.home-status-filter.v1';
-function readHomeStatusFilter():DashboardStatusFilter{
- try{
-  const raw=localStorage.getItem(HOME_STATUS_KEY);
-  if(raw){const value=JSON.parse(raw);if(typeof value?.online==='boolean'&&typeof value?.offline==='boolean')return {online:value.online,offline:value.offline};}
- }catch{/* 坏数据就恢复全选 */}
- return {online:true,offline:true};
-}
-function writeHomeStatusFilter(show:DashboardStatusFilter):void{
- try{localStorage.setItem(HOME_STATUS_KEY,JSON.stringify(show));}catch{/* 存不下也只影响下次启动 */}
-}
+/** 「在线设备」清单里的勾选：同时决定首页设备图标卡片与九宫格摄像头显示哪一类。 */
+import {deviceVisible,readDeviceStatusFilter,writeDeviceStatusFilter,type DeviceStatusFilter} from './device-status-filter';
 import {dismissOnBackdrop} from './ui/dialog-dismiss';
 import {deviceSurfaces} from './ui/device-surfaces';
 import type {CameraPlayer} from './camera-page';
@@ -79,7 +70,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardStatusFilter,type DashboardWater} from './dashboard';
+import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -434,7 +425,7 @@ export class App {
   private snapshot: HomeSnapshot | undefined;
   private homeEpoch = 0;
   private homeCards:HomeCardReport|undefined;
-  private homeStatusFilter:DashboardStatusFilter=readHomeStatusFilter();
+  private homeStatusFilter:DeviceStatusFilter=readDeviceStatusFilter();
   private scenesView=new HomeScenesView();
   private scenes:HomeScenesState;
   private router:RouterState;
@@ -666,6 +657,15 @@ export class App {
         listen<{fullscreen:boolean;visible:boolean;minimized:boolean}>('desktop-native-state',event=>{adoptFullscreen(event.payload.fullscreen);window.dispatchEvent(new CustomEvent('desktop-window-state',{detail:{minimized:event.payload.minimized||!event.payload.visible}}));}),
         listen<string>('desktop-action',event=>{void this.desktopAction(event.payload);}),
         listen<boolean>('monitor-window-state',event=>{if(!event.payload&&this.monitorRunning){this.monitorRunning=false;this.render();}}),
+        listen<DeviceStatusFilter>('device-status-filter-changed',event=>{
+         // 九宫格窗口改了筛选，同步到首页图标卡片。
+         const show=event.payload;
+         if(!show||typeof show.online!=='boolean'||typeof show.offline!=='boolean')return;
+         if(show.online===this.homeStatusFilter.online&&show.offline===this.homeStatusFilter.offline)return;
+         this.homeStatusFilter={online:show.online,offline:show.offline};
+         writeDeviceStatusFilter(this.homeStatusFilter);
+         this.render();
+        }),
         listen('desktop-widgets-changed',()=>{void this.refreshWidgetSupport();}),
         listen<WidgetView>('desktop-widget-state',event=>this.acceptWidget(event.payload)),
         listen<{homeId:string;did:string}>('desktop-widget-open',event=>{void this.openDesktopWidget(event.payload.homeId,event.payload.did);}),
@@ -1516,7 +1516,7 @@ export class App {
     const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
     // 「在线设备」清单的勾选同时作用于这里：21 台在线 / 10 台离线就是首页图标卡片的范围。
     const status=this.homeStatusFilter;
-    const shown=devices.filter(device=>status[device.online?'online':'offline']);
+    const shown=devices.filter(device=>deviceVisible(device,status));
     // Cameras collapse into one monitor tile; the wall stays the only camera view.
     return this.monitorCardActive()?shown.filter(device=>!monitorEligible(device)):shown;
   }
@@ -1630,7 +1630,14 @@ export class App {
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.homeStatusFilter={...show};writeHomeStatusFilter(this.homeStatusFilter);this.render();}});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+  }
+  /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
+  private setDeviceStatusFilter(show:DeviceStatusFilter):void{
+    this.homeStatusFilter={...show};
+    writeDeviceStatusFilter(this.homeStatusFilter);
+    this.render();
+    void emit('device-status-filter-changed',this.homeStatusFilter).catch(()=>{});
   }
   private routerRateCaption(did:string):string|undefined{
     const report=this.router.report;

@@ -2,6 +2,7 @@ import './ui/dashboard.css';
 import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
+import type {DeviceStatusFilter} from './device-status-filter';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -367,7 +368,8 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
 }
 
 export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater}
-export interface DashboardStatusFilter{online:boolean;offline:boolean}
+/** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
+export type DashboardStatusFilter=DeviceStatusFilter;
 export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void}
 
 /** 看板上可开关的四张统计卡片。 */
