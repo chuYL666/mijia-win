@@ -65,7 +65,7 @@ export function monitorGridView():HTMLDivElement {return element('div','monitor-
 export function sizeMonitorGrid(wall:HTMLElement,grid:HTMLElement,preset:MonitorPreset,usedCells:number):void {
  const {columns,rows}=monitorPresetGrid(preset);
  // 分屏从屏幕左上角按格排：网格铺满整面墙，不再按 16:9 算完再居中（居中会在上下留大黑边）。
- // 档位的格子比例本来就贴近 16:9（4/9/16/36 是正方阵，20 是 5×4、24 是 6×4），
+ // 档位的格子比例本来就贴近 16:9（4/9/16/25/36 都是正方阵），
  // 所以铺满时每个画面上下只差十几像素，看不出缝；画面自己 contain，不裁切。
  grid.style.inset='0';
  grid.style.width='100%';

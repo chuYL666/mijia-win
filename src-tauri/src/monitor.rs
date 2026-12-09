@@ -19,7 +19,10 @@ use std::{
 use std::{net::Ipv4Addr, time::Instant};
 use tokio::sync::{Notify, OnceCell, OwnedSemaphorePermit, Semaphore};
 
-const MAX_PAGE_CAMERAS: usize = 24;
+const MAX_PAGE_CAMERAS: usize = 25;
+/// 拉流并发上限：同一时刻最多 6 路在建立 RDT 流，其余摄像头按顺序排队，
+/// 一路成功就绪后再调度下一路。这个常数可按需调整。
+const MAX_ESTABLISHING_STREAMS: usize = 6;
 /// Connect slots are acquired in sequence before a stream can start. Without a
 /// deadline a single stalled neighbour starves every camera queued behind it,
 /// which looks like a tile that spins forever until the wall is reopened.
@@ -403,9 +406,9 @@ impl Registry {
         let home=members.first().map(|(home,_)|home.clone()).ok_or_else(||AppError::invalid("请至少选择一台摄像头。"))?;
         let devices=&members;
         if devices.len() > MAX_PAGE_CAMERAS {
-            // 一屏解码进程池只有 16 个，超出会整组失败并把整面墙卡在转圈上。
+            // 一屏解码进程池上限是 camera_decode::MAX_WORKERS，超出会整组失败并把整面墙卡在转圈上。
             return Err(AppError::invalid(
-                "一屏最多同时显示 24 路摄像头，更多请翻页查看。",
+                "一屏最多同时显示 25 路摄像头，更多请翻页查看。",
             ));
         }
         if devices.iter().any(|(_,d)| !eligible(d)) {
@@ -461,7 +464,7 @@ impl Registry {
             alive: Arc::new(AtomicBool::new(true)),
             aggregate,
             entries: Mutex::new(entries),
-            slots: Arc::new(Semaphore::new(6)),
+            slots: Arc::new(Semaphore::new(MAX_ESTABLISHING_STREAMS)),
             cloud_slots: Arc::new(Semaphore::new(2)),
             // Recovery streams used to run one at a time; with many cameras a
             // single slow reconnect serialised every other tile behind it.

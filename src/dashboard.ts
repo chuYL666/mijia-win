@@ -403,7 +403,7 @@ let sheet:HTMLElement|undefined;
 /** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
 export function closeDeviceSheet():void{sheet?.remove();sheet=undefined;}
 
-function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void)):void{
+function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),filter=false):void{
  closeDeviceSheet();
  const overlay=element('div','dashboard-sheet');
  const panel=element('section','dashboard-sheet-panel');
@@ -412,12 +412,13 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void))
  const close=element('button','dashboard-sheet-close','关闭');
  close.type='button';
  close.dataset.focusKey='dashboard-sheet-close';
+ const count=element('span','dashboard-sheet-count',`${devices.length} 台`);
  panel.append(element('header','dashboard-sheet-head',
   element('h3','dashboard-sheet-title',title),
-  element('span','dashboard-sheet-count',`${devices.length} 台`),
+  count,
   close));
  const list=element('div','dashboard-sheet-list');
- for(const device of devices){
+ const rowFor=(device:Device)=>{
   // 有跳转能力时整行做成按钮，点一下直接进设备页，不用先关弹层再翻网格。
   const row=element(onOpen?'button':'div',`dashboard-sheet-row${onOpen?' dashboard-sheet-row-link':''}`);
   if(onOpen)(row as HTMLButtonElement).type='button';
@@ -434,10 +435,49 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void))
     onOpen(device.did);
    });
   }
-  list.append(row);
+  return row;
+ };
+ if(filter){
+  // 在线/离线勾选：默认全选，勾掉哪一类就隐藏哪一类，用来快速区分在线和离线设备。
+  const onlineDevices=devices.filter(device=>device.online);
+  const offlineDevices=devices.filter(device=>!device.online);
+  const show={online:true,offline:true};
+  const renderList=()=>{
+   list.replaceChildren();
+   const visible=devices.filter(device=>device.online?show.online:show.offline);
+   for(const device of visible)list.append(rowFor(device));
+   if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
+   else if(!visible.length)list.append(element('p','dashboard-sheet-empty','没有符合当前筛选条件的设备。'));
+   count.textContent=`${visible.length} / ${devices.length} 台`;
+  };
+  const filterBar=element('div','dashboard-sheet-filter');
+  const toggle=(key:'online'|'offline',label:string,total:number)=>{
+   const item=element('button','dashboard-sheet-filter-item');
+   item.type='button';
+   item.setAttribute('role','checkbox');
+   const tick=element('span','dashboard-sheet-filter-tick');
+   const sync=()=>{
+    item.setAttribute('aria-checked',String(show[key]));
+    item.classList.toggle('is-checked',show[key]);
+    tick.textContent=show[key]?'✓':'';
+   };
+   item.append(tick,element('span','dashboard-sheet-filter-label',`${label} ${total}`));
+   sync();
+   item.addEventListener('click',()=>{show[key]=!show[key];sync();renderList();});
+   return item;
+  };
+  filterBar.append(
+   toggle('online','在线',onlineDevices.length),
+   toggle('offline','离线',offlineDevices.length),
+  );
+  if(devices.length)panel.append(filterBar,list);
+  else panel.append(list);
+  renderList();
+ }else{
+  for(const device of devices)list.append(rowFor(device));
+  if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
+  panel.append(list);
  }
- if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
- panel.append(list);
  overlay.append(panel);
  overlay.addEventListener('click',event=>{if(event.target===overlay)closeDeviceSheet();});
  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();closeDeviceSheet();}});
@@ -521,13 +561,12 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  }
  section.append(head);
  const counts=overviewCounts(model.devices,model.monitors.length);
- const onlineDevices=model.devices.filter(device=>device.online);
  const lights=model.devices.filter(isLight);
  const airs=model.devices.filter(isAir);
  const plugs=model.devices.filter(isPlug);
  const overview=element('div','dashboard-overview');
  // 有设备时整块可点，展开该类别的设备清单；没有设备就只是数字。
- const chip=(label:string,value:string,extra:string,devices:Device[])=>{
+ const chip=(label:string,value:string,extra:string,devices:Device[],filter?:boolean)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
@@ -535,12 +574,12 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
    node.title=`查看${label}列表`;
-   node.addEventListener('click',()=>deviceSheet(label,devices,options.onOpenDevice));
+   node.addEventListener('click',()=>deviceSheet(label,devices,options.onOpenDevice,filter));
   }
   return node;
  };
  overview.append(
-  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,onlineDevices),
+  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,true),
   chip('灯光',String(counts.lights),'台',lights),
   chip('空调',String(counts.airs),'台',airs),
   chip('插座',String(counts.plugs),'台',plugs),

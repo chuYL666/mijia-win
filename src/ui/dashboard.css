@@ -64,6 +64,18 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
   background:transparent; border:1px solid var(--border,#e8e8e8);
 }
 .dashboard-sheet-close:hover { color:var(--text,#171717); border-color:var(--accent,#7aa7ff); }
+/* 在线 / 离线勾选：默认全选，勾掉哪一类就隐藏哪一类。 */
+.dashboard-sheet-filter { display:flex; gap:6px; padding:8px 12px 0; }
+.dashboard-sheet-filter-item {
+  display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:999px;
+  border:1px solid var(--border,#e8e8e8); background:transparent; cursor:pointer;
+  font-size:12px; line-height:18px; color:var(--text-secondary,#8c959c);
+}
+.dashboard-sheet-filter-item:hover { border-color:var(--accent,#7aa7ff); color:var(--text,#171717); }
+.dashboard-sheet-filter-item:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
+.dashboard-sheet-filter-item[aria-checked="true"] { color:var(--text,#171717); border-color:var(--accent,#7aa7ff); }
+.dashboard-sheet-filter-tick { width:11px; flex:none; text-align:center; color:var(--accent,#7aa7ff); }
+.dashboard-sheet-filter-label { font-variant-numeric:tabular-nums; }
 .dashboard-sheet-list { display:flex; flex-direction:column; overflow-y:auto; padding:6px 4px 10px; }
 .dashboard-sheet-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:10px; }
 .dashboard-sheet-row:hover { background:var(--surface-hover,#f5f7f9); }

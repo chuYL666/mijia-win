@@ -14,7 +14,7 @@ struct Frame{kind:u32,width:u32,height:u32,pts:f64,duration:f64,bytes:u32,rate:u
 
 const HD_PIXELS:u32=1920*1080;
 const UHD_PIXELS:u32=3840*2160;
-const MAX_WORKERS:usize=24;
+const MAX_WORKERS:usize=25;
 
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct Viewport{width:u32,height:u32}

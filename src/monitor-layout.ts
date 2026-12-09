@@ -1,19 +1,18 @@
-export const monitorPresets=[4,9,16,20,24,36] as const;
+export const monitorPresets=[4,9,16,25,36] as const;
 export type MonitorPreset=typeof monitorPresets[number];
 
 /** 一屏最多同时解码的摄像头数，跟后端解码进程池（`camera_decode::MAX_WORKERS`）
  *  和 `MAX_PAGE_CAMERAS` 保持一致。整组超过这个数会被直接拒掉，整面墙就永远转圈，
  *  所以分页必须按它切，而不是按用户选的分屏档位切。 */
-export const monitorPageLimit=24;
+export const monitorPageLimit=25;
 
-/** 每种路数固定这么排（列 × 行）：20 = 5 列 4 行、24 = 6 列 4 行。
- *  24 正好等于一屏解码上限（`monitorPageLimit`），24 台摄像头一页铺满、不留空格。 */
+/** 每种路数固定这么排（列 × 行）：25 = 5 列 5 行。
+ *  25 正好等于一屏解码上限（`monitorPageLimit`），25 台摄像头一页铺满、不留空格。 */
 const explicitGrids:Partial<Record<MonitorPreset,{columns:number;rows:number}>>={
  4:{columns:2,rows:2},
  9:{columns:3,rows:3},
  16:{columns:4,rows:4},
- 20:{columns:5,rows:4},
- 24:{columns:6,rows:4},
+ 25:{columns:5,rows:5},
  36:{columns:6,rows:6},
 };
 
@@ -22,7 +21,7 @@ export function monitorPresetLimit(count:number):MonitorPreset {
 }
 
 /**
- * 分屏菜单里最多能选到哪一档。菜单始终列全 4 / 9 / 16 / 20 / 24 / 36，
+ * 分屏菜单里最多能选到哪一档。菜单始终列全 4 / 9 / 16 / 25 / 36，
  * 不再按摄像头数量裁剪——用户想铺几格就铺几格，空位显示为空格。
  * 默认用哪一档仍由 `monitorPresetLimit`（刚好装下）决定，不会因为放开上限就把画面拆散。
  */
