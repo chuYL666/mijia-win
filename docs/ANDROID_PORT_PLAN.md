@@ -90,5 +90,9 @@ MCP 服务端（axum + rmcp）理论上能在安卓跑本地端口，但手机�
 - [x] 便携核心（不含 desktop feature）编译到安卓通过：第一次只报 1 处错误，`platform_paths.rs` 的"用文件管理器打开目录"没有覆盖移动平台，补上非桌面分支后 `cargo check --lib --target aarch64-linux-android --no-default-features` 通过（64 条 warning，0 error）
 - [x] Linux 主机上 `--no-default-features` 复核通过，改动没有破坏原有平台分支
 - [ ] 桌面（Windows）构建复核——本机缺 GTK/Windows SDK 无法验证，需在 Windows 或 CI 上跑一次
-- [ ] 第 0 期其余项（mobile 模块入库、`crate-type` 加 `cdylib`、跑通 `assembleArm64Release`）
+- [x] mobile 模块入库、`lib.rs` 接上安卓入口、`crate-type` 加 `cdylib`
+- [x] 云主机跑通 `assembleArm64Release`，产出 `米家Android_1.3.15_arm64.apk`（13 MB，V2 签名 `CN=Mijia Monitor`）
+- [x] 补齐移动端依赖的 4 处接口：`Registry::command`、`camera::rdt` 可见性、`secret_store` 声明、网页登录换会话
+- [x] 发现并绕过两个坑：手机端前端资源必须放进 APK 的 `assets/`（不会编进 .so）；2 核 3G 机器上 release 的 LTO 会把编译拖死，安卓改用 `LTO=false / codegen-units=16`
+- [ ] 第 1 期：看板五卡 + 在线/离线筛选
 
