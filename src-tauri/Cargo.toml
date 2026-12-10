@@ -25,7 +25,10 @@ required-features = ["media-probe"]
 default = ["desktop"]
 desktop = ["dep:embed-resource", "dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:semver", "dep:minisign-verify", "dep:zip", "dep:tauri-plugin-wallpaper", "dep:webview2-com"]
 # 移动端（安卓）：只带必要插件，业务模块复用同一份 portable 核心。
-mobile = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:futures-util"]
+# 安卓端必须带 custom-protocol：tauri 的 dev 判定是 "dev = !custom-protocol"，
+# 缺少它会被当成调试模式去加载 devUrl(http://localhost:1420)，真机上直接白屏报
+# "Failed to request http://localhost:1420/"。
+mobile = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:futures-util", "tauri/custom-protocol"]
 ui-inspect = ["desktop"]
 media-probe = ["ui-inspect", "tauri/custom-protocol"]
 

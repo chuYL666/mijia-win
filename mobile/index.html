@@ -57,6 +57,54 @@
       </footer>
     </div>
 
+    <nav id="tabs" class="tabs hidden" aria-label="主导航">
+      <button id="tab-wall" class="tab is-active" type="button">监控</button>
+      <button id="tab-dash" class="tab" type="button">看板</button>
+    </nav>
+
+    <div id="dash" class="screen hidden">
+      <header class="top-bar">
+        <div class="top-row">
+          <h1>数据看板</h1>
+          <div class="bar-actions">
+            <button id="dash-refresh" class="icon-button" type="button" aria-label="刷新看板" title="刷新">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <select id="dash-home" class="home-select" aria-label="选择家庭"></select>
+      </header>
+      <div id="dash-notice" class="notice hidden" role="status"></div>
+      <main class="dash-main">
+        <p class="dash-hint">点卡片查看该类设备清单</p>
+        <div id="dash-overview" class="dash-overview"></div>
+      </main>
+    </div>
+
+    <div id="sheet" class="sheet hidden" role="presentation">
+      <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+        <header class="sheet-head">
+          <h2 id="sheet-title">设备</h2>
+          <span id="sheet-count" class="sheet-count"></span>
+          <button id="sheet-close" class="sheet-close" type="button">关闭</button>
+        </header>
+        <div id="sheet-filter" class="sheet-filter hidden"></div>
+        <div id="sheet-list" class="sheet-list"></div>
+      </section>
+    </div>
+
+    <div id="panel" class="sheet hidden" role="presentation">
+      <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="panel-title">
+        <header class="sheet-head">
+          <button id="panel-back" class="sheet-close" type="button">返回</button>
+          <h2 id="panel-title">设备</h2>
+          <button id="panel-close" class="sheet-close" type="button">关闭</button>
+        </header>
+        <div id="panel-status" class="notice hidden" role="status"></div>
+        <div id="panel-body" class="sheet-list"></div>
+      </section>
+    </div>
+
     <div id="update-mask" class="update-mask hidden" role="presentation">
       <section class="update-card" role="dialog" aria-modal="true" aria-labelledby="update-title">
         <h2 id="update-title">发现新版本 <span id="update-version"></span></h2>

@@ -81,8 +81,13 @@ pub fn validate_region(region: &str) -> Result<()> {
 
 /// The application store uses a fixed target in the current operating-system user's secure store.
 /// Verification stores have a separate, UUID-qualified target and cannot select it.
+#[cfg(target_os = "android")]
+type StoreEntry = crate::secret_store::Entry;
+#[cfg(not(target_os = "android"))]
+type StoreEntry = keyring::Entry;
+
 pub struct CredentialStore {
-    entry: keyring::Entry,
+    entry: StoreEntry,
 }
 impl CredentialStore {
     fn production() -> Result<Self> {
@@ -92,10 +97,20 @@ impl CredentialStore {
         Self::open(&format!("{CREDENTIAL_SERVICE}.verification.{id}"))
     }
     fn open(service: &str) -> Result<Self> {
-        Ok(Self {
-            entry: keyring::Entry::new(service, CREDENTIAL_ACCOUNT)
-                .map_err(|_| AppError::new("credentialStore", "无法打开 系统凭据存储。", false))?,
-        })
+        #[cfg(target_os = "android")]
+        {
+            Ok(Self {
+                entry: StoreEntry::new(service, CREDENTIAL_ACCOUNT)
+                    .map_err(|_| AppError::new("credentialStore", "无法打开 凭据存储。", false))?,
+            })
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            Ok(Self {
+                entry: keyring::Entry::new(service, CREDENTIAL_ACCOUNT)
+                    .map_err(|_| AppError::new("credentialStore", "无法打开 系统凭据存储。", false))?,
+            })
+        }
     }
     pub fn load(&self) -> Result<Option<Credentials>> {
         match self.entry.get_password() {
@@ -112,10 +127,13 @@ impl CredentialStore {
                 credentials.validate()?;
                 Ok(Some(credentials))
             }
+            #[cfg(target_os = "android")]
+            Err(crate::secret_store::Error::NoEntry) => Ok(None),
+            #[cfg(not(target_os = "android"))]
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(AppError::new(
                 "credentialStore",
-                "读取 系统凭据存储失败。",
+                "读取 凭据存储失败。",
                 false,
             )),
         }
@@ -126,16 +144,30 @@ impl CredentialStore {
             Zeroizing::new(serde_json::to_string(credentials).map_err(|_| AppError::protocol())?);
         self.entry
             .set_password(&raw)
-            .map_err(|_| AppError::new("credentialStore", "保存会话到 系统凭据存储失败。", false))
+            .map_err(|_| AppError::new("credentialStore", "保存会话到 凭据存储失败。", false))
     }
     pub fn delete(&self) -> Result<()> {
-        match self.entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(AppError::new(
-                "credentialStore",
-                "删除 Windows 保存的会话失败，请重试退出登录。",
-                true,
-            )),
+        #[cfg(target_os = "android")]
+        {
+            match self.entry.delete_credential() {
+                Ok(()) | Err(crate::secret_store::Error::NoEntry) => Ok(()),
+                Err(_) => Err(AppError::new(
+                    "credentialStore",
+                    "删除保存的会话失败，请重试退出登录。",
+                    true,
+                )),
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            match self.entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(_) => Err(AppError::new(
+                    "credentialStore",
+                    "删除 Windows 保存的会话失败，请重试退出登录。",
+                    true,
+                )),
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ import './ui/dashboard.css';
 import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
+import {isAir,isLight,isPlug,overviewCounts} from './device-categories';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -162,21 +163,7 @@ export function latestSample(points:DashboardPoint[],metric:DashboardMetric):{va
  }
 }
 /** 设备分类只按型号/类型匹配，不做推测。 */
-function isLight(device:Device):boolean{return /\.light\.|\.light$|:light:/.test(`${device.model}:${device.specType??''}`);}
-function isAir(device:Device):boolean{return /air-conditioner|airconditioner|\.acpartner\./.test(`${device.specType??''}:${device.model}`);}
-function isPlug(device:Device):boolean{return /plug|outlet|socket/.test(`${device.model}:${device.specType??''}`);}
-/** 概览只统计账号里真实存在的设备，不做推测。 */
-export function overviewCounts(devices:Device[],monitorCount:number){
- const online=devices.filter(device=>device.online).length;
- return {
-  online,
-  total:devices.length,
-  lights:devices.filter(isLight).length,
-  airs:devices.filter(isAir).length,
-  plugs:devices.filter(isPlug).length,
-  monitors:monitorCount,
- };
-}
+export {overviewCounts};
 
 /** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。
  *  `daily` 用于按天统计的序列，横轴提示改成「月/日」而不是「时:分」。 */

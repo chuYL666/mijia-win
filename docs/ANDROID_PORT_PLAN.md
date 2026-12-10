@@ -94,5 +94,7 @@ MCP 服务端（axum + rmcp）理论上能在安卓跑本地端口，但手机�
 - [x] 云主机跑通 `assembleArm64Release`，产出 `米家Android_1.3.15_arm64.apk`（13 MB，V2 签名 `CN=Mijia Monitor`）
 - [x] 补齐移动端依赖的 4 处接口：`Registry::command`、`camera::rdt` 可见性、`secret_store` 声明、网页登录换会话
 - [x] 发现并绕过两个坑：手机端前端资源必须放进 APK 的 `assets/`（不会编进 .so）；2 核 3G 机器上 release 的 LTO 会把编译拖死，安卓改用 `LTO=false / codegen-units=16`
-- [ ] 第 1 期：看板五卡 + 在线/离线筛选
+- [x] 第 1 期：看板五卡 + 在线/离线筛选（1.3.16，共享分类模块 `src/device-categories.ts`）
+- [x] 启动三轮修复：JNI identifier 不匹配（`io.mijiadesktop.client` → `io.mijiadesktop.monitor`）、devUrl 误判调试模式（mobile feature 补 `tauri/custom-protocol`）、登录态不落盘（安卓走 `secret_store` 私有目录）
+- [ ] 第 2 期：常用设备控制——Rust 新增 `mobile_panel / mobile_set_property / mobile_run_action`，复用 `SpecRepository` 与云面板读写；移动端详情面板渲染开关/滑杆/枚举/动作按钮（1.3.17，待真机验收）
 

@@ -3,7 +3,14 @@ dist/
 artifacts/
 release-assets/
 src-tauri/target/
-src-tauri/gen/
+# 安卓工程只跟踪源码与配置；构建产物、生成代码、前端产物与原生库排除在外。
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/buildSrc/.gradle/
+src-tauri/gen/android/app/src/main/assets/
+src-tauri/gen/android/app/src/main/jniLibs/
+src-tauri/gen/android/app/src/main/java/io/mijiadesktop/monitor/generated/
+src-tauri/gen/android/local.properties
 # Keep the FFmpeg runtime DLLs tracked: they are needed to build a working bundle.
 # Only the source tarball used to rebuild them stays out of git.
 src-tauri/media-decoder/ffmpeg-source.tar.xz
@@ -29,3 +36,8 @@ playwright-report/
 
 *.dpapi
 app-settings-v1.json
+
+# 移动端前端产物与签名密钥（密钥不入库，本地保留）
+dist-mobile/
+keystore/
+src-tauri/tauri.desktop.conf.json

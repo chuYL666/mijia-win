@@ -7,6 +7,7 @@ import mpegts from 'mpegts.js';
 import { encodePcma } from '../src/camera-pcma';
 import { CameraMicrophoneFrames } from '../src/camera-microphone-frames';
 import { MicrophoneConditioning } from '../src/microphone-conditioning';
+import { isAir, isLight, isPlug, isCurtain, overviewCounts } from '../src/device-categories';
 
 const POLL_INTERVAL = 120;
 const MAX_TILES = 9;
@@ -37,6 +38,7 @@ const screens = {
   boot: el('boot'),
   login: el('login'),
   wall: el('wall'),
+  dash: el('dash'),
   empty: el('empty'),
 };
 
@@ -44,7 +46,17 @@ function show(name) {
   for (const key of Object.keys(screens)) {
     screens[key].classList.toggle('hidden', key !== name);
   }
+  // 登录页/空态不显示主导航，只有进入监控或看板后才出现。
+  const tabs = el('tabs');
+  if (tabs) tabs.classList.toggle('hidden', name !== 'wall' && name !== 'dash');
+  const wallTab = el('tab-wall');
+  const dashTab = el('tab-dash');
+  if (wallTab) wallTab.classList.toggle('is-active', name === 'wall');
+  if (dashTab) dashTab.classList.toggle('is-active', name === 'dash');
 }
+
+// 当前家庭 id：监控页与看板页共用一份，切页不丢选择。
+let currentHomeId = '';
 
 // 只用于把底层失败原因暴露出来，正常路径不打扰。
 function flash(text) {
@@ -2028,20 +2040,14 @@ async function enterWall() {
     show('empty');
     return;
   }
-  const select = el('home');
-  select.replaceChildren(
-    ...homes.map((home) => {
-      const option = document.createElement('option');
-      option.value = home.id;
-      option.textContent = home.name;
-      return option;
-    }),
-  );
+  currentHomeId = homes[0].id;
+  fillHomes(homes);
   show('wall');
   await loadHome(homes[0].id);
 }
 
 async function loadHome(homeId) {
+  currentHomeId = homeId;
   wall.close();
   const devices = await invoke('mobile_cameras', { homeId });
   const online = devices.filter((device) => device.online);
@@ -2061,6 +2067,400 @@ async function loadHome(homeId) {
     setTimeout(() => void checkUpdate(true), 2000);
   }
 }
+
+// ── 数据看板：五张统计卡 + 在线/离线筛选 ────────────────────────────────
+// 判定口径与桌面端共用 src/device-categories.ts，两边不会各写一套正则。
+
+function fillHomes(homes) {
+  const options = homes.map((home) => {
+    const option = document.createElement('option');
+    option.value = home.id;
+    option.textContent = home.name;
+    return option;
+  });
+  const wallSelect = el('home');
+  const dashSelect = el('dash-home');
+  wallSelect.replaceChildren(...options.map((node) => node.cloneNode(true)));
+  dashSelect.replaceChildren(...options);
+  if (currentHomeId) {
+    wallSelect.value = currentHomeId;
+    dashSelect.value = currentHomeId;
+  }
+}
+
+let dashDevices = [];
+let dashMonitors = [];
+
+function chip(label, value, extra, devices, kind) {
+  const node = document.createElement(devices.length ? 'button' : 'div');
+  node.className = 'dash-chip';
+  if (devices.length) {
+    node.type = 'button';
+    node.addEventListener('click', () => openSheet(label, devices, kind));
+  }
+  const name = document.createElement('span');
+  name.className = 'dash-chip-label';
+  name.textContent = label;
+  const strong = document.createElement('strong');
+  strong.textContent = value;
+  node.append(name, strong);
+  if (extra) {
+    const tail = document.createElement('span');
+    tail.className = 'dash-chip-extra';
+    tail.textContent = extra;
+    node.append(tail);
+  }
+  return node;
+}
+
+function renderOverview(devices, monitors) {
+  dashDevices = devices;
+  dashMonitors = monitors;
+  const counts = overviewCounts(devices, monitors.length);
+  const lights = devices.filter(isLight);
+  const airs = devices.filter(isAir);
+  const plugs = devices.filter(isPlug);
+  el('dash-overview').replaceChildren(
+    chip('在线设备', String(counts.online), `/ ${counts.total} 台`, devices, 'online'),
+    chip('灯光', String(counts.lights), '台', lights, 'light'),
+    chip('空调', String(counts.airs), '台', airs, 'air'),
+    chip('插座', String(counts.plugs), '台', plugs, 'plug'),
+    chip('监控', String(counts.monitors), '台', monitors, 'monitor'),
+  );
+}
+
+async function loadDashboard(homeId) {
+  const notice = el('dash-notice');
+  if (!homeId) return;
+  try {
+    const [devices, monitors] = await Promise.all([
+      invoke('mobile_devices', { homeId }),
+      invoke('mobile_cameras', { homeId }),
+    ]);
+    renderOverview(devices, monitors);
+    notice.classList.add('hidden');
+  } catch (error) {
+    notice.textContent = `看板加载失败：${error?.message || error}`;
+    notice.classList.remove('hidden');
+    renderOverview([], []);
+  }
+}
+
+function isControlable(device) {
+  return isLight(device) || isAir(device) || isPlug(device) || isCurtain(device);
+}
+
+function sheetRow(device, kind) {
+  const row = document.createElement('div');
+  row.className = 'sheet-row';
+  row.dataset.online = device.online ? 'true' : 'false';
+  const dot = document.createElement('span');
+  dot.className = 'sheet-dot';
+  const main = document.createElement('div');
+  main.className = 'sheet-main';
+  const name = document.createElement('span');
+  name.className = 'sheet-name';
+  name.textContent = device.name || device.model;
+  const meta = document.createElement('span');
+  meta.className = 'sheet-meta';
+  meta.textContent = [device.roomName, device.model].filter(Boolean).join(' · ');
+  main.append(name, meta);
+  const state = document.createElement('span');
+  state.className = 'sheet-state';
+  state.textContent = device.online ? '在线' : '离线';
+  row.append(dot, main, state);
+  const tappable = kind !== 'monitor' && isControlable(device);
+  if (tappable) {
+    row.classList.add('is-tappable');
+    row.addEventListener('click', () => openPanel(device));
+  }
+  return row;
+}
+
+/// 打开设备清单。kind='online' 时多一条在线/离线勾选；可控制设备行可点进详情面板。
+function openSheet(title, devices, kind) {
+  el('sheet-title').textContent = title;
+  const list = el('sheet-list');
+  const count = el('sheet-count');
+  const filterBar = el('sheet-filter');
+  filterBar.replaceChildren();
+
+  const draw = (visible) => {
+    list.replaceChildren(...visible.map((device) => sheetRow(device, kind)));
+    count.textContent = `${visible.length} / ${devices.length} 台`;
+    if (!devices.length) {
+      const empty = document.createElement('p');
+      empty.className = 'sheet-empty';
+      empty.textContent = '这个分类下暂时没有设备。';
+      list.append(empty);
+    } else if (!visible.length) {
+      const empty = document.createElement('p');
+      empty.className = 'sheet-empty';
+      empty.textContent = '没有符合当前筛选条件的设备。';
+      list.append(empty);
+    }
+  };
+
+  if (kind === 'online') {
+    const show = { online: true, offline: true };
+    const makeToggle = (key, label, total) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'sheet-filter-item';
+      item.setAttribute('role', 'checkbox');
+      const sync = () => {
+        item.classList.toggle('is-checked', show[key]);
+        item.setAttribute('aria-checked', String(show[key]));
+        item.textContent = `${show[key] ? '✓ ' : ''}${label} ${total}`;
+      };
+      item.addEventListener('click', () => {
+        show[key] = !show[key];
+        sync();
+        draw(devices.filter((device) => (device.online ? show.online : show.offline)));
+      });
+      sync();
+      return item;
+    };
+    filterBar.classList.remove('hidden');
+    filterBar.append(
+      makeToggle('online', '在线', devices.filter((device) => device.online).length),
+      makeToggle('offline', '离线', devices.filter((device) => !device.online).length),
+    );
+  } else {
+    filterBar.classList.add('hidden');
+  }
+
+  draw(devices);
+  el('sheet').classList.remove('hidden');
+}
+
+function closeSheet() {
+  el('sheet').classList.add('hidden');
+}
+
+let panelDevice = null;
+
+function panelStatus(message) {
+  const status = el('panel-status');
+  if (message) {
+    status.textContent = message;
+    status.classList.remove('hidden');
+  } else {
+    status.classList.add('hidden');
+  }
+}
+
+function formatValue(property) {
+  if (property.value === null || property.value === undefined) return '—';
+  if (typeof property.value === 'boolean') return property.value ? '开' : '关';
+  return String(property.value);
+}
+
+function renderProperty(device, property) {
+  const access = property.access || [];
+  const writable = access.includes('write');
+  const row = document.createElement('div');
+  row.className = 'ctl-row';
+  const label = document.createElement('span');
+  label.className = 'ctl-label';
+  label.textContent = property.description || property.name || `属性 ${property.piid}`;
+
+  const invokeSet = (value) => invoke('mobile_set_property', {
+    homeId: currentHomeId,
+    did: device.did,
+    siid: property.siid,
+    piid: property.piid,
+    value,
+  });
+
+  if (property.format === 'bool') {
+    const on = property.value === true;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'ctl-switch' + (on ? ' is-on' : '');
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', String(on));
+    if (!writable) toggle.disabled = true;
+    toggle.addEventListener('click', async () => {
+      const next = !on;
+      toggle.disabled = true;
+      try {
+        await invokeSet(next);
+        property.value = next;
+        toggle.classList.toggle('is-on', next);
+        toggle.setAttribute('aria-checked', String(next));
+      } catch (error) {
+        panelStatus(`操作失败：${error?.message || error}`);
+      } finally {
+        toggle.disabled = !writable;
+      }
+    });
+    row.append(label, toggle);
+    return row;
+  }
+
+  if (property.value_list && property.value_list.length) {
+    const seg = document.createElement('div');
+    seg.className = 'ctl-seg';
+    const current = property.value;
+    for (const opt of property.value_list) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'ctl-seg-item' + (String(opt.value) === String(current) ? ' is-on' : '');
+      item.textContent = opt.description || String(opt.value);
+      if (!writable) item.disabled = true;
+      item.addEventListener('click', async () => {
+        try {
+          await invokeSet(opt.value);
+          property.value = opt.value;
+          seg.querySelectorAll('.ctl-seg-item').forEach((node) => node.classList.remove('is-on'));
+          item.classList.add('is-on');
+        } catch (error) {
+          panelStatus(`操作失败：${error?.message || error}`);
+        }
+      });
+      seg.append(item);
+    }
+    row.append(label, seg);
+    return row;
+  }
+
+  if (property.value_range && property.value_range.length >= 2) {
+    const [min, max, step] = property.value_range;
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = min;
+    slider.max = max;
+    if (step) slider.step = step;
+    const current = Number(property.value);
+    slider.value = Number.isFinite(current) ? current : min;
+    if (!writable) slider.disabled = true;
+    const value = document.createElement('span');
+    value.className = 'ctl-value';
+    value.textContent = formatValue(property);
+    slider.addEventListener('change', async () => {
+      const next = Number(slider.value);
+      slider.disabled = true;
+      try {
+        await invokeSet(next);
+        property.value = next;
+        value.textContent = formatValue(property);
+      } catch (error) {
+        panelStatus(`操作失败：${error?.message || error}`);
+      } finally {
+        slider.disabled = !writable;
+      }
+    });
+    row.append(label, slider, value);
+    return row;
+  }
+
+  const value = document.createElement('span');
+  value.className = 'ctl-value';
+  value.textContent = formatValue(property);
+  row.append(label, value);
+  return row;
+}
+
+function renderPanel(panel) {
+  const body = el('panel-body');
+  body.replaceChildren();
+  for (const service of panel.services || []) {
+    const controls = [];
+    for (const property of service.properties || []) {
+      if (property.unsupported_reason) continue;
+      controls.push(renderProperty(panelDevice, property));
+    }
+    for (const action of service.actions || []) {
+      if (action.unsupported_reason) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ctl-action';
+      btn.textContent = action.description || action.name;
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await invoke('mobile_run_action', {
+            homeId: currentHomeId,
+            did: panelDevice.did,
+            siid: action.siid,
+            aiid: action.aiid,
+            inputs: [],
+          });
+        } catch (error) {
+          panelStatus(`动作失败：${error?.message || error}`);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      controls.push(btn);
+    }
+    if (!controls.length) continue;
+    const serviceNode = document.createElement('div');
+    serviceNode.className = 'ctl-service';
+    const title = document.createElement('p');
+    title.className = 'ctl-service-title';
+    title.textContent = service.description || service.name || '';
+    serviceNode.append(title, ...controls);
+    body.append(serviceNode);
+  }
+  if (!body.children.length) {
+    const empty = document.createElement('p');
+    empty.className = 'sheet-empty';
+    empty.textContent = '该设备暂无可下发的控制项。';
+    body.append(empty);
+  }
+}
+
+async function openPanel(device) {
+  panelDevice = device;
+  el('panel-title').textContent = device.name || device.model;
+  panelStatus('');
+  const body = el('panel-body');
+  body.replaceChildren();
+  const loading = document.createElement('p');
+  loading.className = 'sheet-empty';
+  loading.textContent = '正在加载控制面板…';
+  body.append(loading);
+  el('panel').classList.remove('hidden');
+  if (!device.online) {
+    panelStatus('设备离线，当前状态可能不是最新；控制项不一定可下发。');
+  }
+  try {
+    const panel = await invoke('mobile_panel', { homeId: currentHomeId, did: device.did });
+    renderPanel(panel);
+  } catch (error) {
+    body.replaceChildren();
+    panelStatus(`控制面板加载失败：${error?.message || error}`);
+  }
+}
+
+function closePanel() {
+  el('panel').classList.add('hidden');
+  panelDevice = null;
+}
+
+el('panel-close').addEventListener('click', closePanel);
+el('panel-back').addEventListener('click', closePanel);
+el('panel').addEventListener('click', (event) => {
+  if (event.target === el('panel')) closePanel();
+});
+
+el('tab-wall').addEventListener('click', () => show('wall'));
+el('tab-dash').addEventListener('click', () => {
+  show('dash');
+  void loadDashboard(currentHomeId);
+});
+el('dash-refresh').addEventListener('click', () => void loadDashboard(currentHomeId));
+el('dash-home').addEventListener('change', (event) => {
+  currentHomeId = event.target.value;
+  el('home').value = currentHomeId;
+  void loadDashboard(currentHomeId);
+});
+el('sheet-close').addEventListener('click', closeSheet);
+el('sheet').addEventListener('click', (event) => {
+  if (event.target === el('sheet')) closeSheet();
+});
 
 let loginTimer;
 let loginDeadline = 0;
@@ -2124,6 +2524,7 @@ el('logout').addEventListener('click', async () => {
   } catch {
     /* 退出登录失败时仍然回到扫码页 */
   }
+  closeSheet();
   show('login');
   void startLogin();
 });

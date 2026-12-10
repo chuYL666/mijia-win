@@ -17,8 +17,9 @@ use tokio::sync::Mutex;
 use crate::auth::{self, Credentials, LoginAttempt, PollResult};
 use crate::cloud::Cloud;
 use crate::error::{AppError, Result};
-use crate::models::{Device, Home, PollView, QrView, SessionView};
+use crate::models::{Device, DevicePanel, Home, PollView, QrView, SessionView};
 use crate::monitor::{Registry, Row};
+use crate::spec::SpecRepository;
 
 #[derive(Default)]
 struct Inner {
@@ -52,19 +53,21 @@ pub struct MobileState {
     inner: Mutex<Inner>,
     registry: Registry,
     devices: std::sync::RwLock<HashMap<String, Vec<Device>>>,
+    specs: Arc<SpecRepository>,
     /// 只有 WebView 明确报告不支持 HEVC MSE 时才开启；开启后 HEVC 分片
     /// 同时投递给原生 ExoPlayer，WebView 不再尝试用它自己的 MSE 解码。
     native_hevc: AtomicBool,
 }
 
 impl MobileState {
-    fn new() -> Self {
-        Self {
+    fn new() -> Result<Self> {
+        Ok(Self {
             inner: Mutex::new(Inner::default()),
             registry: Registry::default(),
             devices: std::sync::RwLock::new(HashMap::new()),
+            specs: Arc::new(SpecRepository::new()?),
             native_hevc: AtomicBool::new(false),
-        }
+        })
     }
     async fn stored_credentials(&self) -> Result<Option<auth::Credentials>> {
         auth::load()
@@ -91,6 +94,19 @@ impl MobileState {
         let mut inner = self.inner.lock().await;
         inner.homes = homes;
         found.ok_or_else(|| AppError::invalid("家庭不存在或已不在该账号下。"))
+    }
+    async fn find_device(
+        &self,
+        cloud: &Arc<Cloud>,
+        home_id: &str,
+        did: &str,
+    ) -> Result<Device> {
+        let home = self.home(home_id, cloud).await?;
+        let devices = cloud.devices(&home).await?;
+        devices
+            .into_iter()
+            .find(|device| device.did == did)
+            .ok_or_else(|| AppError::invalid("设备不在当前家庭。"))
     }
 }
 
@@ -1044,6 +1060,80 @@ async fn mobile_homes(
     Ok(homes)
 }
 
+/// 全屋设备清单：看板统计和后续设备控制都从这里取，只读缓存里的家庭快照。
+#[tauri::command]
+async fn mobile_devices(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+) -> Result<Vec<Device>> {
+    let cloud = state.cloud().await?;
+    let home = state.home(&home_id, &cloud).await?;
+    Ok(cloud.devices(&home).await?)
+}
+
+/// 设备控制面板：按公开 MIoT 描述拼出服务/属性目录，并回读当前值。
+/// 供移动端详情页渲染开关、滑杆、模式选择与动作按钮。
+#[tauri::command]
+async fn mobile_panel(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    did: String,
+) -> Result<DevicePanel> {
+    let cloud = state.cloud().await?;
+    let device = state.find_device(&cloud, &home_id, &did).await?;
+    let mut panel = state.specs.panel(&device).await?;
+    let rows = cloud.read_panel_properties(&panel).await?;
+    crate::spec::apply_reads(&mut panel, &rows);
+    Ok(panel)
+}
+
+/// 写单个属性：开关、亮度、温度、位置等都走这条链路。
+#[tauri::command]
+async fn mobile_set_property(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    did: String,
+    siid: u32,
+    piid: u32,
+    value: serde_json::Value,
+) -> Result<()> {
+    let cloud = state.cloud().await?;
+    let device = state.find_device(&cloud, &home_id, &did).await?;
+    if device.shared_read_only {
+        return Err(AppError::new(
+            "permissionDenied",
+            "当前设备或共享权限不允许修改。",
+            false,
+        ));
+    }
+    let panel = state.specs.panel(&device).await?;
+    cloud.write_panel_property(&panel, siid, piid, value).await?;
+    Ok(())
+}
+
+/// 调用设备动作（如窗帘开/关/停、场景执行等）。
+#[tauri::command]
+async fn mobile_run_action(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    did: String,
+    siid: u32,
+    aiid: u32,
+    inputs: Vec<serde_json::Value>,
+) -> Result<serde_json::Value> {
+    let cloud = state.cloud().await?;
+    let device = state.find_device(&cloud, &home_id, &did).await?;
+    if device.shared_read_only {
+        return Err(AppError::new(
+            "permissionDenied",
+            "当前设备或共享权限不允许修改。",
+            false,
+        ));
+    }
+    let panel = state.specs.panel(&device).await?;
+    Ok(cloud.panel_action(&panel, siid, aiid, inputs).await?)
+}
+
 #[tauri::command]
 async fn mobile_cameras(
     state: tauri::State<'_, MobileState>,
@@ -1434,11 +1524,49 @@ fn cleanup_stale_updates(app: &tauri::AppHandle) {
     }
 }
 
+/// 诊断用启动日志。安卓端的启动进度与崩溃堆栈都追加到应用私有目录的
+/// boot.log，下一次启动时由 Kotlin 侧读出来展示。
+#[cfg(target_os = "android")]
+fn boot_log(text: &str) {
+    use std::io::Write;
+    let path = "/data/data/io.mijiadesktop.monitor/files/boot.log";
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(text.as_bytes());
+        let _ = file.write_all(b"\n");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn install_crash_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|item| format!("{}:{}:{}", item.file(), item.line(), item.column()))
+            .unwrap_or_default();
+        boot_log(&format!(
+            "[PANIC] {info}\n位置: {location}\n{}",
+            std::backtrace::Backtrace::force_capture()
+        ));
+    }));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "android")]
+    {
+        install_crash_hook();
+        boot_log("[RUST] run 进入");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            boot_log("[RUST] setup 开始");
             if let Ok(dir) = app.path().app_data_dir() {
                 #[cfg(target_os = "android")]
                 {
@@ -1447,8 +1575,10 @@ pub fn run() {
                 #[cfg(not(target_os = "android"))]
                 let _ = dir;
             }
-            app.manage(MobileState::new());
+            app.manage(MobileState::new().expect("初始化移动端状态失败"));
             cleanup_stale_updates(&app.handle());
+            #[cfg(target_os = "android")]
+            boot_log("[RUST] setup 完成");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1461,6 +1591,10 @@ pub fn run() {
             mobile_poll_login,
             mobile_logout,
             mobile_homes,
+            mobile_devices,
+            mobile_panel,
+            mobile_set_property,
+            mobile_run_action,
             mobile_cameras,
             mobile_monitor_create,
             mobile_monitor_listen,
