@@ -573,6 +573,8 @@ export class App {
   private scaleCardTimer?:ReturnType<typeof setInterval>;
   // 数据看板：本地每 2 分钟采样一次，只存当前家庭，保留 7 天。
   private dashboardPoints:DashboardPoint[]=[];
+  /** 温度/湿度实际取自哪台设备：手动指定的，或自动接入的温湿度计。 */
+  private dashboardClimate?:{device?:string;manual?:boolean};
   /** 云端用电统计：今日/本月合计、逐台分项与近 14 天趋势。 */
   private dashboardEnergy?:DashboardEnergy;
   private dashboardWater?:DashboardWater;
@@ -1382,7 +1384,10 @@ export class App {
       if(change.value)void this.beginMonitor();else this.exitMonitor();this.render();return;
     }
     if(change.operation==='setMonitorAllHomes'){++this.monitorStartEpoch;if(change.value)this.monitorCatalog.data=undefined;}
+    // 换了温湿度来源就立刻重新取一遍看板历史，别等下一个 5 分钟周期。
+    if(change.operation==='setClimateDevice')this.dashboardHistoryFor=undefined;
     this.preferencesError=undefined;this.deviceMenu=undefined;this.preferences.change(change);
+    if(change.operation==='setClimateDevice')void this.loadDashboardHistory(true);
   }
   private exitMonitor():void {
     ++this.monitorStartEpoch;if(!this.monitorRunning)return;
@@ -1557,7 +1562,7 @@ export class App {
   private sampleDashboard():void{
     const home=this.snapshot?.homeId;
     if(!home)return;
-    const metrics=collectMetrics(this.homeCards?.statuses);
+    const metrics=collectMetrics(this.homeCards?.statuses,this.preferences.view?.climateDeviceId);
     if(Object.values(metrics).every(value=>value===undefined))return;
     this.dashboardPoints=appendPoint(home,{at:Date.now(),...metrics});
     this.dashboardSampledAt=Date.now();
@@ -1581,8 +1586,8 @@ export class App {
     if(this.dashboardHistoryTimer)clearInterval(this.dashboardHistoryTimer);
     this.sampleDashboard();
     this.dashboardTimer=setInterval(()=>this.sampleDashboard(),30_000);
-    // 用电量是云端按天汇总的，隔 10 分钟重新取一次，今日合计才会跟着涨。
-    this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},10*60*1000);
+    // 用电量是云端按天汇总的，隔 5 分钟重新取一次：自动接入的温湿度计也在这个周期里刷新。
+    this.dashboardHistoryTimer=setInterval(()=>{void this.loadDashboardHistory(true);},5*60*1000);
     // 进首页就自己拉一次，不让用户先点「立即刷新」才看到用电/用水图表。
     void this.loadDashboardHistory(true);
   }
@@ -1600,6 +1605,7 @@ export class App {
       const history=await api.dashboardHistory(snapshot.homeId,snapshot.generation,24);
       if(this.disposed||this.snapshot?.homeId!==snapshot.homeId||this.snapshot.generation!==snapshot.generation)return;
       this.dashboardPoints=mergeHistory(snapshot.homeId,history);
+      this.dashboardClimate={device:history.climateDevice,manual:history.climateManual===true};
       this.dashboardEnergy={
         devices:history.energy??[],
         today:history.energyToday,
@@ -1633,10 +1639,20 @@ export class App {
     this.patchDashboard();
     void this.loadDashboardHistory(true);
   }
+  /** 看板分类清单（灯光/空调/插座）要用的开关状态：取首页卡片的当前开关与进行中的写入。 */
+  private dashboardDeviceStates():Record<string,{on:boolean|null;pending?:boolean}>{
+    const states:Record<string,{on:boolean|null;pending?:boolean}>={};
+    for(const device of this.snapshot?.devices??[]){
+      const card=this.cardIndex.find(this.homeCards?.cards,device.did);
+      if(!card)continue;
+      states[device.did]={on:card.selected,pending:!!this.homeCardOps.get(device.did)?.pending};
+    }
+    return states;
+  }
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates:this.dashboardDeviceStates()},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),onToggleDevice:(did,on)=>{const device=snapshot.devices.find(item=>item.did===did);if(device)this.activateHomeCard(device,on?'on':'off');},statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

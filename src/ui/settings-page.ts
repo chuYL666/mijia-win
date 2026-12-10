@@ -22,6 +22,10 @@ const categories=[
  {id:'about',title:'关于',home:false},
 ]as const;
 export type SettingsCategory=typeof categories[number]['id'];
+/** 能报室内温湿度的设备：温湿度计、空调、净化器、加湿器、取暖器等。 */
+function climateCandidate(device:Device):boolean{
+ return /sensor|weather|hygro|thermo|temphum|temp-humidity|air-conditioner|airconditioner|acpartner|purifier|humidifier|heater/i.test(`${device.model} ${device.specType??''}`);
+}
 /** Transient UI only: never serialize with home or media preferences. */
 export interface SettingsPanelState{desktopPaddingDrafts?:Map<string,DesktopPadding>;selectedDesktopDisplayId?:string;expanded?:SettingsList;listContext?:string;scrollTop:number;focusKey:string;focusFallback?:string;focusAlternatives?:string[];inputDrafts?:Record<string,{value:string;baseline:string}>}
 export interface SettingsViewState{category:SettingsCategory;panels:Record<SettingsCategory,SettingsPanelState>;sidebarScrollTop:number;focusKey:string}
@@ -141,8 +145,27 @@ export function settingsPage(props:SettingsProps):HTMLElement{
   return list;
  },id==='homeHidden'?'仅在全屋视图中隐藏，房间内仍可查看':'在全屋和房间内隐藏，可随时恢复'));}
  section('hidden','隐藏设备',hiddenCard);
- desktopSection();
+ const climate=element('div','settings-card');
+ const select=element('select','settings-select') as HTMLSelectElement;
+ select.dataset.focusKey='climate-source';
+ select.setAttribute('aria-label','室内温湿度来源');
+ const auto=element('option') as HTMLOptionElement;auto.value='';auto.textContent='自动（温湿度计）';select.append(auto);
+ const candidates=props.devices.filter(climateCandidate);
+ const current=preferences.climateDeviceId;
+ // 已指定的设备若不在候选里（比如换了型号或已移除），仍要能显示出来，不能悄悄退回自动。
+ if(current&&!candidates.some(device=>device.did===current)){
+  const known=props.devices.find(device=>device.did===current),option=element('option') as HTMLOptionElement;
+  option.value=current;option.textContent=known?`${known.name}${known.roomName?` · ${known.roomName}`:''}`:'已移除的设备';select.append(option);
  }
+ for(const device of candidates){const option=element('option') as HTMLOptionElement;option.value=device.did;option.textContent=`${device.name}${device.roomName?` · ${device.roomName}`:''}`;select.append(option);}
+ select.value=current??'';
+ select.addEventListener('change',()=>props.change({operation:'setClimateDevice',did:select.value||null}));
+ const copy=settingsCopy('室内温湿度来源','数据看板的温度与湿度固定取自这台设备，两者绑定同一台；不指定时自动接入温湿度计，每 5 分钟刷新');
+ copy.append(element('span','settings-row-description','数据看板的温度与湿度固定取自这台设备；不指定时自动接入温湿度计，每 5 分钟刷新'));
+ climate.append(element('div','settings-row',copy,select));
+ section('climate','数据看板',element('div','settings-groups',climate));
+ desktopSection();
+}
  if(category==='monitor'){
  const all=!!preferences.monitorAllHomes,catalog=props.monitorCatalog,view=catalog?.data,monitor=preferences.monitor??{enabled:false,excludedDeviceIds:[]};
  const cameras=all?(view?.homes.flatMap(h=>h.devices)??[]):props.devices.filter(monitorEligible),selected=all?(view?selectedMonitorMembers(view).length:0):cameras.filter(device=>!monitor.excludedDeviceIds.includes(device.did)).length;
