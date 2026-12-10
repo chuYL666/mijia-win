@@ -3,6 +3,7 @@ import {nativeVideoPlayer,nativeVideoSupported,type NativeVideoPlayer} from './n
 import {DECODER_WAITING,playbackMessage} from './playback-error';
 import {CameraFrameClock,type CameraRecordingPoint} from './camera-frame-clock';
 import {decodeCameraPacket} from './camera-packet';
+import {attachCameraZoom,type CameraZoom} from './camera-zoom';
 import type {CameraEvent} from './camera-types';
 
 interface CameraLensFrameStats {count:number;width:number;height:number}
@@ -28,6 +29,7 @@ export class CameraLensPlayer {
  private warned=false;
  private decoderFailed=false;
  private stats:CameraLensFrameStats={count:0,width:0,height:0};
+ private zoom?:CameraZoom;
 
  constructor(readonly lensId:number,private onFrame:(stats:CameraLensFrameStats)=>void=()=>{},private onError:(message:string)=>void=()=>{}) {
   this.viewport.className='camera-secondary-viewport';
@@ -40,6 +42,7 @@ export class CameraLensPlayer {
   this.status.setAttribute('role','status');
   this.status.style.cssText='position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:8px;color:#aaa;font-size:12px;text-align:center;pointer-events:none';
   this.viewport.append(this.video,this.status);
+  this.zoom=attachCameraZoom(this.viewport,this.video);
 
   this.reset();
  }
@@ -84,6 +87,7 @@ export class CameraLensPlayer {
  /** A session restart resets its independent revision, buffers and frame counter. */
  reset(message='等待画面…'):void {
   if(this.disposed)return;
+  this.zoom?.reset();
   this.clearDecoder();this.revision=-1;this.hasFrame=false;this.warned=false;this.decoderFailed=false;
   this.lastRecordingPoint={};
   this.stats={count:0,width:0,height:0};
@@ -98,7 +102,7 @@ export class CameraLensPlayer {
 
  dispose():void {
   if(this.disposed)return;
-  this.disposed=true;this.clearDecoder();this.hasFrame=false;
+  this.disposed=true;this.zoom?.dispose();this.clearDecoder();this.hasFrame=false;
  }
 
  private show(message:string):void {this.status.textContent=message;this.status.hidden=!message;this.status.style.display=message?'grid':'none';this.viewport.dataset.videoState=message?'waiting-frame':'playing';}

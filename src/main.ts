@@ -567,6 +567,10 @@ export class App {
   private routerFailures=new Map<string,number>();
   private routerRetryAt=new Map<string,number>();
   private routerCardTimer?:ReturnType<typeof setInterval>;
+  // 体重秤卡片常显最近一次体重：称重是低频事件，首页加载取一次、之后每 5 分钟刷新。
+  private scaleCardWeights=new Map<string,{at:number;kg:number}>();
+  private scaleCardFailures=new Map<string,number>();
+  private scaleCardTimer?:ReturnType<typeof setInterval>;
   // 数据看板：本地每 2 分钟采样一次，只存当前家庭，保留 7 天。
   private dashboardPoints:DashboardPoint[]=[];
   /** 云端用电统计：今日/本月合计、逐台分项与近 14 天趋势。 */
@@ -649,7 +653,7 @@ export class App {
     const applicationRead=isTauri()?this.application.load():undefined;
     window.addEventListener('pagehide',()=>{
       this.disposed=true;this.disposeCardPresentations();this.lifetime.abort();++this.loginEpoch;++this.homeEpoch;
-      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry])clearTimeout(timer);
+      for(const timer of [this.loginTimer,this.homeRefreshTimer,this.panelRefreshTimer,this.stateTimer,this.idleHeartbeat,this.startupRetry,this.uiResourcesRefreshTimer,this.updateCheckBoot,this.updateCheckTimer,this.speakerCardTimer,this.routerCardTimer,this.scaleCardTimer,this.dashboardTimer,this.dashboardHistoryTimer,this.dashboardHistoryRetry])clearTimeout(timer);
       this.clearPanel();this.resetLocalView();this.devicePreviewCache.clear();disposeHistoryCharts();
     },{once:true});
     if(isTauri()){
@@ -689,9 +693,11 @@ export class App {
       this.scheduleUpdateCheck();
       this.startSpeakerCardPolling();
       this.startRouterCardPolling();
+      this.startScaleCardPolling();
       this.startDashboardSampling();
       void this.pollSpeakerCards();
       void this.pollRouterCards();
+      void this.pollScaleCards();
     }
     document.addEventListener('click',event=>{if(this.startupIntent==='pending'&&this.session?.loggedIn&&(event.target as Element)?.closest('.home-topbar,.room-tabs,.settings-page,.device-card'))this.startupIntent='cancelled';},{capture:true,signal:this.lifetime.signal});
     document.addEventListener('click',()=>{this.motionFromInteraction=true;queueMicrotask(()=>{this.motionFromInteraction=false;});},{capture:true,signal:this.lifetime.signal});
@@ -1002,7 +1008,7 @@ export class App {
     if(userChoice&&session?.loggedIn)this.pendingHomeChoice={session,homeId};
     else if(this.pendingHomeChoice?.session!==session||this.pendingHomeChoice?.homeId!==homeId)this.pendingHomeChoice=undefined;
     if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
-    this.widgetIntents.clear();this.speakerCards.clear();this.speakerFailures.clear();this.routerCards.clear();this.routerFailures.clear();this.routerRetryAt.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
+    this.widgetIntents.clear();this.speakerCards.clear();this.speakerFailures.clear();this.routerCards.clear();this.routerFailures.clear();this.routerRetryAt.clear();this.scaleCardWeights.clear();this.scaleCardFailures.clear();this.selectedHomeId = homeId; this.snapshot = undefined; this.homeBusy = true;
     this.resetLocalView(); this.homeContentLoading = true; this.homeScrollTop=0;
     this.homeError = undefined; this.roomId = '*'; this.clearPanel(); this.render();
     try {
@@ -1656,6 +1662,48 @@ export class App {
       if(room&&room.textContent!==caption)room.textContent=caption;
     }
   }
+  /** 体重秤卡片最近一次体重：称重低频，5 分钟刷新一次，失败退避避免反复重读。 */
+  private startScaleCardPolling():void{
+    if(this.scaleCardTimer)clearInterval(this.scaleCardTimer);
+    this.scaleCardTimer=setInterval(()=>{void this.pollScaleCards();},5*60*1000);
+  }
+  private async pollScaleCards():Promise<void>{
+    const snapshot=this.snapshot;
+    if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
+    if(document.visibilityState==='hidden')return;
+    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&applianceDetailCategory(device)==='scale'&&(this.scaleCardFailures.get(device.did)??0)<3);
+    if(!devices.length)return;
+    let changed=false;
+    await Promise.all(devices.map(async device=>{
+      try{
+        const report=await this.transport.scaleHistory({homeId:snapshot.homeId,generation:snapshot.generation,did:device.did},{});
+        const kg=report.records[0]?.weight??report.latestWeight;
+        if(kg!==undefined&&Number.isFinite(kg)&&kg>0){
+          const previous=this.scaleCardWeights.get(device.did);
+          if(!previous||previous.kg!==kg){this.scaleCardWeights.set(device.did,{at:Date.now(),kg});changed=true;}
+        }
+        this.scaleCardFailures.delete(device.did);
+      }catch{
+        this.scaleCardFailures.set(device.did,(this.scaleCardFailures.get(device.did)??0)+1);
+      }
+    }));
+    if(changed)this.patchScaleCards();
+  }
+  private scaleCardCaption(device:Device):string|undefined{
+    const cached=this.scaleCardWeights.get(device.did);
+    if(!cached)return;
+    const room=device.roomName||this.currentHome()?.rooms.find(entry=>entry.id===device.roomId)?.name||'未分配房间';
+    return `${room} | ${cached.kg.toFixed(1)}kg`;
+  }
+  private patchScaleCards():void{
+    const devices=this.filteredDevices();
+    for(const card of this.root.querySelectorAll<HTMLElement>('.home-screen .device-card[data-device-id]')){
+      const did=card.dataset.deviceId,device=did?devices.find(entry=>entry.did===did):undefined;
+      if(!device||applianceDetailCategory(device)!=='scale')continue;
+      const caption=this.deviceCardCaption(device),target=card.querySelector<HTMLElement>('.device-room');
+      if(target&&target.textContent!==caption)target.textContent=caption;
+    }
+  }
   private startRouterCardPolling():void{
     if(this.routerCardTimer)clearInterval(this.routerCardTimer);
     this.routerCardTimer=setInterval(()=>{void this.pollRouterCards();},6000);
@@ -1896,6 +1944,8 @@ export class App {
     if(rates)return rates;
     const playing=this.speakerCardCaption(device);
     if(playing)return playing;
+    const weight=this.scaleCardCaption(device);
+    if(weight)return weight;
     const status=this.homeCards?.statuses?.find(s=>s.did===device.did),intents:DisplayIntent[]=this.cardPropertyIntents(device.did);
     const template=this.templateCards?.sessions.get(device.did);
     intents.push(...this.switchGroups?.get(device.did)?.displayIntents??[],...template?.confirmedCaption(status?.revision)??[],...template?.displayIntents??[]);
