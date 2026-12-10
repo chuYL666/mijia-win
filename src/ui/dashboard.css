@@ -45,6 +45,27 @@
 button.dashboard-chip { cursor:pointer; font:inherit; text-align:left; color:inherit; }
 button.dashboard-chip:hover { border-color:var(--accent,#7aa7ff); }
 button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); outline-offset:1px; }
+/* 概览数字的悬停提示：深色气泡 + 小尖角，比系统 title 的方框贴近卡片观感。 */
+.dashboard-chip-tip {
+  position:fixed; z-index:70; max-width:260px;
+  padding:6px 10px; border-radius:9px; white-space:nowrap; pointer-events:none;
+  font-size:12px; line-height:18px; font-weight:500;
+  background:var(--tooltip-surface,#22272a); color:var(--tooltip-text,#f5f7f9);
+  border:1px solid rgb(255 255 255 / 10%);
+  box-shadow:0 6px 18px rgb(0 0 0 / 26%);
+  animation:dashboard-tip-in .12s ease-out both;
+}
+.dashboard-chip-tip::after {
+  content:''; position:absolute; left:var(--tip-arrow-x,50%); width:9px; height:9px;
+  background:inherit; border-radius:2px; transform:translateX(-50%) rotate(45deg);
+}
+.dashboard-chip-tip[data-side="up"]::after { bottom:-5px; }
+.dashboard-chip-tip[data-side="down"]::after { top:-5px; }
+@keyframes dashboard-tip-in {
+  from { opacity:0; transform:translateY(2px) scale(.97); }
+  to { opacity:1; transform:none; }
+}
+@media (prefers-reduced-motion:reduce) { .dashboard-chip-tip { animation:none; } }
 /* 点开统计数字后的设备清单 */
 .dashboard-sheet {
   position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center;

@@ -986,6 +986,10 @@ impl Cloud {
     pub async fn monitor_devices(&self, home: &Home) -> Result<Vec<Device>> {
         self.devices_for_view(home, true).await
     }
+    /// 单个家庭的全部设备：合并显示（我的家庭 + 共享家庭）共用同一套解析。
+    pub async fn home_devices(&self, home: &Home) -> Result<Vec<Device>> {
+        self.devices_for_view(home, false).await
+    }
     async fn devices_for_view(&self, home: &Home, cameras_only: bool) -> Result<Vec<Device>> {
         let mut devices = Vec::new();
         let mut selected_icons = HashMap::new();

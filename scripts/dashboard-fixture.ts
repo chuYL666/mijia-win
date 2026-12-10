@@ -38,6 +38,13 @@ const states: Record<string, { on: boolean | null; pending?: boolean }> = {
   p1: { on: true }, p2: { on: true }, p3: { on: true }, p4: { on: true }, p5: { on: false },
 };
 
+// 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。
+const monitors: Device[] = [
+  device('m1', '客厅摄像头', 'chuangmi.camera.069a01', '客厅', true),
+  device('m2', '门口摄像头', 'chuangmi.camera.049a01', '玄关', true),
+  device('m3', '车库摄像头', 'chuangmi.camera.051a01', '车库', false),
+];
+
 const root = document.getElementById('app')!;
 const draw = () =>
   root.replaceChildren(
@@ -45,7 +52,7 @@ const draw = () =>
       {
         points,
         devices,
-        monitors: [],
+        monitors,
         deviceStates: states,
         climate: { device: '桌面温湿度计', manual: false },
         energy: {
@@ -92,6 +99,21 @@ if (location.search.includes('open=1')) {
   setTimeout(() => {
     for (const toggle of document.querySelectorAll<HTMLButtonElement>('.dashboard-energy-toggle')) toggle.click();
   }, 300);
+}
+
+// ?tip=空调 时把概览数字的悬停提示直接显出来，方便截图确认气泡样式。
+// 截图工具不一定会跑定时器，所以同步触发。
+const tip = new URLSearchParams(location.search).get('tip');
+if (tip) {
+  // 无头截图会停在动画首帧（opacity:0），截图时关掉入场动画。
+  const style = document.createElement('style');
+  style.textContent = '.dashboard-chip-tip{animation:none!important}';
+  document.head.append(style);
+  for (const chip of document.querySelectorAll<HTMLElement>('.dashboard-chip')) {
+    if (chip.querySelector('.dashboard-chip-label')?.textContent === tip) {
+      chip.dispatchEvent(new PointerEvent('pointerenter'));
+    }
+  }
 }
 
 // ?sheet=灯光 自动点开分类清单，确认设备开关与在线优先排序。
