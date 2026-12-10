@@ -103,7 +103,10 @@ button.dashboard-chip:focus-visible { outline:2px solid var(--accent,#7aa7ff); o
 .dashboard-sheet-row-link { width:100%; border:0; background:transparent; font:inherit; text-align:left; cursor:pointer; }
 .dashboard-sheet-row-link:focus-visible { outline:2px solid var(--accent,#1f7ae0); outline-offset:-2px; }
 .dashboard-sheet-dot { flex:none; width:7px; height:7px; border-radius:50%; background:var(--text-tertiary,#a8b0b6); }
-.dashboard-sheet-row[data-online="true"] .dashboard-sheet-dot { background:var(--status-success,#20845d); }
+.dashboard-sheet-row[data-rank="working"] .dashboard-sheet-dot { background:var(--status-success,#20845d); }
+.dashboard-sheet-row[data-rank="idle"] .dashboard-sheet-dot { background:var(--accent,#1f7ae0); }
+.dashboard-sheet-row[data-rank="offline"] .dashboard-sheet-dot { background:var(--text-tertiary,#a8b0b6); }
+.dashboard-sheet-row[data-online="false"] .dashboard-sheet-name { color:var(--text-secondary,#8c959c); }
 .dashboard-sheet-main { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .dashboard-sheet-name { font-size:13px; color:var(--text,#171717); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dashboard-sheet-meta { font-size:11px; color:var(--text-secondary,#8c959c); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

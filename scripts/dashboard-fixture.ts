@@ -32,10 +32,10 @@ const devices: Device[] = [
 ];
 
 const states: Record<string, { on: boolean | null; pending?: boolean }> = {
-  // 在线且开着 = 正在工作，只有这些才会出现在看板的灯光/空调/插座里。
+  // 在线且开着 = 正在工作（绿色圆点）；在线但关着 = 在线（蓝色）；离线排最后（灰色）。
   l1: { on: true }, l2: { on: true },
   a1: { on: true }, a2: { on: true },
-  p1: { on: true }, p2: { on: true }, p3: { on: true }, p4: { on: true }, p5: { on: false },
+  p1: { on: true }, p2: { on: true }, p3: { on: true }, p4: { on: false }, p5: { on: false },
 };
 
 // 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。

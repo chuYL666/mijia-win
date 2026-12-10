@@ -1,5 +1,5 @@
 import './shared-devices.css';
-import {element} from './dom';
+import {button,element} from './dom';
 import {deviceArtwork} from './device-artwork';
 import type {Device,Home} from '../types';
 
@@ -39,5 +39,16 @@ export function sharedDevicesSection(entries:SharedDeviceEntry[],options:SharedD
   grid.append(tile);
  }
  section.append(grid);
+ return section;
+}
+
+/** 共享目录读取失败时的占位：说明读不到，并给一个重试入口，别让它静默消失。 */
+export function sharedDevicesError(message:string,onRetry:()=>void):HTMLElement{
+ const section=element('section','shared-devices');
+ section.setAttribute('aria-label','共享设备');
+ section.append(
+  element('div','shared-devices-head',element('h2','shared-devices-title','共享设备')),
+  element('p','shared-devices-note',message),
+  button('重新读取','button shared-devices-retry',onRetry));
  return section;
 }
