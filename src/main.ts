@@ -450,6 +450,8 @@ export class App {
   private homeBusy = false;
   private roomId = '*';
   private context: DeviceContext | undefined;
+  /** 打开面板的设备副本：共享设备不在当前家庭设备表里，渲染时仍要能找到它。 */
+  private panelDevice: Device | undefined;
   private panel: DevicePanel | undefined;
   private speaker:SpeakerState;
   private scaleHistory:ScaleHistoryState;
@@ -794,7 +796,12 @@ export class App {
   private currentHome(): Home | undefined { return this.homes.find(home => home.id === this.selectedHomeId); }
   private readonly deviceIndex=new IdentityIndex<Device>();
   private readonly cardIndex=new IdentityIndex<HomeCardEntry>();
-  private currentDevice(): Device | undefined { return this.deviceIndex.find(this.snapshot?.devices,this.context?.did); }
+  private currentDevice(): Device | undefined {
+    const found=this.deviceIndex.find(this.snapshot?.devices,this.context?.did);
+    // 共享设备不在当前家庭的设备表里，用打开面板时记住的那份兜底。
+    if(found)return found;
+    return this.panelDevice&&this.panelDevice.did===this.context?.did?this.panelDevice:undefined;
+  }
 
   private handleSessionError(error: AppError): void {
     if (!isSessionError(error)) return;
@@ -1311,10 +1318,10 @@ export class App {
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
-      // 别人共享给我的家庭里的设备并在这里，先只读展示；全屋视图才出，避免房间视图重复。
+      // 别人共享给我的家庭里的设备并在这里，点开就能用它们自己的家庭上下文控制。
       if(this.roomId==='*'){
         const shared=this.sharedDeviceEntries();
-        if(shared.length)content.append(sharedDevicesSection(shared));
+        if(shared.length)content.append(sharedDevicesSection(shared,{onOpen:entry=>void this.openPanel(entry.device,entry.home.id)}));
       }
     }
     main.append(content);
@@ -2071,7 +2078,7 @@ export class App {
     this.presentationRoute.reset();
     this.deviceDataPresented=false;
     this.cameraPlayer?.dispose();
-    ++this.panelEpoch; this.context = undefined; this.panel = undefined; this.panelError = undefined;
+    ++this.panelEpoch; this.context = undefined; this.panelDevice = undefined; this.panel = undefined; this.panelError = undefined;
     this.panelNotice = undefined; this.panelLoading = false; this.controlBusy = false;
     this.panelIsCached=false;this.panelCachedAt=null;this.panelHasCachedState=false;
     this.speaker.close();
@@ -2129,10 +2136,12 @@ export class App {
     return element('div','device-stage',page);
   }
 
-  private async openPanel(device: Device): Promise<void> {
+  private async openPanel(device: Device, homeId?: string): Promise<void> {
     if (!this.snapshot) return;
     this.clearPanel();
-    const context = { homeId: this.snapshot.homeId, generation: this.snapshot.generation, did: device.did };
+    // 共享家庭里的设备要用它自己家庭的控制上下文，不能借当前家庭。
+    const context = { homeId: homeId ?? this.snapshot.homeId, generation: this.snapshot.generation, did: device.did };
+    this.panelDevice = device;
     const epoch = this.panelEpoch;
     const readVersion=this.propertyOps.version;
     this.context = context; this.panelLoading = true;

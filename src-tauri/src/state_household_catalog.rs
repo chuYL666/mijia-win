@@ -31,6 +31,25 @@ impl AppState {
         if epoch.load(std::sync::atomic::Ordering::Acquire) != generation {
             return Err(AppError::stale());
         }
+        // 存一份到状态里：共享设备要能按 did 找到自己的家庭上下文并直接控制，
+        // 光靠前端传 homeId 不够，后端也得知道哪些家庭属于这个账号。
+        let homes_for_state = homes.clone();
+        let members = household_catalog::members(&homes);
+        {
+            let mut inner = self.inner.lock().await;
+            if inner.auth_version != generation {
+                return Err(AppError::stale());
+            }
+            inner.shared_homes = homes_for_state
+                .iter()
+                .filter(|household| household.error.is_none())
+                .map(|household| household.home.id.clone())
+                .collect();
+            inner.shared_devices = members
+                .iter()
+                .map(|(_, device)| device.clone())
+                .collect();
+        }
         Ok(homes)
     }
 }
