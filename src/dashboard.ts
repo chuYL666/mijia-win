@@ -443,6 +443,17 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   element('h3','dashboard-sheet-title',title),
   count));
  const list=element('div','dashboard-sheet-list');
+ // 只看工作中设备的清单里，「在线/正在工作」是默认前提，再写一遍就是废话；
+ // 只有在弹层里刚被关掉的那台才补一句「已关闭」，让人知道点了什么。
+ const metaText=(device:Device,on:boolean|null):string=>{
+  const parts=[device.roomName];
+  if(workingOnly){if(on===false)parts.push('已关闭');}
+  else{
+   parts.push(device.online?'在线':'离线');
+   if(on!==null)parts.push(on?'正在工作':'已关闭');
+  }
+  return parts.filter(Boolean).join(' · ');
+ };
  const rowFor=(device:Device)=>{
   const state=states?.[device.did],on=state?.on??null;
   const row=element('div','dashboard-sheet-row');
@@ -451,10 +462,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   // 名字区域单独做成按钮：点名字进设备页，右边的开关只管开关，互不干扰。
   const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
   if(onOpen)(main as HTMLButtonElement).type='button';
-  const power=on===null?'':on?'正在工作':'已关闭';
   main.append(
    element('span','dashboard-sheet-name',device.name||device.model),
-   element('span','dashboard-sheet-meta',[device.roomName,device.online?'在线':'离线',power].filter(Boolean).join(' · ')));
+   element('span','dashboard-sheet-meta',metaText(device,on)));
   if(onOpen){
    main.title=`打开 ${device.name||device.model}`;
    main.addEventListener('click',()=>{
@@ -479,11 +489,11 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     toggle.classList.toggle('checked',next);
     toggle.setAttribute('aria-label',`${device.name||device.model}：${next?'关闭':'开启'}`);
     const meta=main.querySelector<HTMLElement>('.dashboard-sheet-meta');
-    if(meta)meta.textContent=[device.roomName,device.online?'在线':'离线',next?'正在工作':'已关闭'].filter(Boolean).join(' · ');
+    if(meta)meta.textContent=metaText(device,next);
     onToggle(device.did,next);
    });
    row.append(toggle);
-  }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+  }else if(!workingOnly)row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
   return row;
  };
  if(filter){
@@ -553,7 +563,45 @@ function day(at:number|undefined):string{
  return `${date.getMonth()+1}/${date.getDate()}`;
 }
 
+/** 概览数字的悬停提示：自己画一个，跟卡片同一套观感，也不用等系统气泡那一秒延迟。 */
+let chipTip:HTMLDivElement|undefined;
+let chipTipAnchor:HTMLElement|undefined;
+function hideChipTip():void{
+ chipTip?.remove();
+ chipTip=undefined;
+ chipTipAnchor=undefined;
+}
+function showChipTip(anchor:HTMLElement,text:string):void{
+ if(chipTip&&chipTipAnchor===anchor&&chipTip.textContent===text)return;
+ hideChipTip();
+ const host=document.body;
+ if(!host)return;
+ const tip=element('div','dashboard-chip-tip',text);
+ tip.setAttribute('role','tooltip');
+ host.append(tip);
+ const rect=anchor.getBoundingClientRect();
+ const box=tip.getBoundingClientRect();
+ const gap=8;
+ // 上面放得下就放上面，贴顶时翻到下面；左右也收一下，气泡不出屏。
+ const above=rect.top-box.height-gap>=8;
+ const center=rect.left+rect.width/2;
+ const left=Math.max(8,Math.min(center-box.width/2,window.innerWidth-box.width-8));
+ tip.dataset.side=above?'up':'down';
+ tip.style.left=`${Math.round(left)}px`;
+ tip.style.top=`${Math.round(above?rect.top-box.height-gap:rect.bottom+gap)}px`;
+ // 尖角始终指向被hover的那个数字，气泡贴边挪过也不会歪。
+ tip.style.setProperty('--tip-arrow-x',`${Math.round(Math.max(10,Math.min(center-left,box.width-10)))}px`);
+ chipTip=tip;
+ chipTipAnchor=anchor;
+}
+// 滚动或改窗口尺寸时气泡会跟数字错位，直接收掉。
+if(typeof window!=='undefined'){
+ window.addEventListener('scroll',()=>hideChipTip(),true);
+ window.addEventListener('resize',()=>hideChipTip());
+}
+
 export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
+ hideChipTip();
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
  const last=model.points.at(-1)?.at;
@@ -619,26 +667,40 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  const lights=model.devices.filter(isLight).filter(working);
  const airs=model.devices.filter(isAir).filter(working);
  const plugs=model.devices.filter(isPlug).filter(working);
+ // 摄像头没有开关，在线就等于在工作，所以监控只数在线的。
+ const monitorsOn=model.monitors.filter(device=>device.online);
  const overview=element('div','dashboard-overview');
- // 有正在工作的设备时整块可点，展开这类设备的清单；一辆都没有就只是数字。
- const chip=(label:string,value:string,extra:string,devices:Device[],filter?:boolean)=>{
+ // 有设备时整块可点，展开清单；一台都没有就只是数字。
+ // working：清单只放「正在工作」的设备（在线且开着），措辞跟着变，别让提示像是在列全部设备。
+ type ChipKind='filter'|'working';
+ const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
   if(devices.length){
+   const heading=kind==='working'?`工作中的${label}`:label;
+   const tipText=kind==='working'?`查看工作中的${label}列表`:`查看${label}列表`;
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
-   node.title=`查看正在工作的${label}`;
-   node.addEventListener('click',()=>deviceSheet(label,devices,{onOpen:options.onOpenDevice,filter,status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice,workingOnly:!filter}));
+   node.setAttribute('aria-label',`${label} ${value}${extra}，${tipText}`);
+   // 原生 title 的气泡是系统方框，跟界面不搭，这里改用自绘提示。
+   node.addEventListener('pointerenter',()=>showChipTip(node,tipText));
+   node.addEventListener('pointerleave',hideChipTip);
+   node.addEventListener('focus',()=>showChipTip(node,tipText));
+   node.addEventListener('blur',hideChipTip);
+   node.addEventListener('click',()=>{
+    hideChipTip();
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice,workingOnly:kind==='working'});
+   });
   }
   return node;
  };
  overview.append(
-  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,true),
-  chip('灯光',String(lights.length),'台',lights),
-  chip('空调',String(airs.length),'台',airs),
-  chip('插座',String(plugs.length),'台',plugs),
-  chip('监控',String(counts.monitors),'台',model.monitors),
+  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,'filter'),
+  chip('灯光',String(lights.length),'台工作中',lights,'working'),
+  chip('空调',String(airs.length),'台工作中',airs,'working'),
+  chip('插座',String(plugs.length),'台工作中',plugs,'working'),
+  chip('监控',String(monitorsOn.length),'台工作中',monitorsOn,'working'),
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');

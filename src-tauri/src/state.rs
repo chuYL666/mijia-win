@@ -36,6 +36,8 @@ mod ir_remote_state;
 mod monitor_state;
 #[path = "state_monitor_catalog.rs"]
 mod monitor_catalog_state;
+#[path = "state_household_catalog.rs"]
+mod household_catalog_state;
 #[path = "state_vacuum.rs"]
 mod vacuum_state;
 
