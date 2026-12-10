@@ -55,6 +55,29 @@ function show(name) {
   if (dashTab) dashTab.classList.toggle('is-active', name === 'dash');
 }
 
+// 安卓强制 edge-to-edge，WebView 里 env(safe-area-inset-*) 恒为 0，
+// 由 MainActivity 把系统栏高度注入成 window.__miHomeInsets。页面可能比原生
+// 回调更晚就绪，所以这里轮询一段时间，拿到就落到 CSS 变量上。
+function applyInsets() {
+  const insets = window.__miHomeInsets;
+  if (!insets || typeof insets.top !== 'number') return false;
+  const root = document.documentElement;
+  root.style.setProperty('--inset-top', `${insets.top}px`);
+  root.style.setProperty('--inset-bottom', `${insets.bottom || 0}px`);
+  return true;
+}
+
+function watchInsets() {
+  if (applyInsets()) return;
+  let tries = 0;
+  const timer = setInterval(() => {
+    tries += 1;
+    if (applyInsets() || tries >= 12) clearInterval(timer);
+  }, 400);
+}
+
+watchInsets();
+
 // 当前家庭 id：监控页与看板页共用一份，切页不丢选择。
 let currentHomeId = '';
 

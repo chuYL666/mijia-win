@@ -224,7 +224,10 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 /* ---------- 顶部应用栏 ---------- */
 .top-bar {
   flex: none;
-  padding: max(6px, env(safe-area-inset-top)) 12px 6px;
+  /* 安卓 targetSdk 35+ 强制 edge-to-edge，WebView 会画到状态栏下面；
+     env(safe-area-inset-top) 在 WebView 里通常为 0，所以由原生层把真实
+     inset 注入成 --inset-top 变量，这里优先用它。 */
+  padding: calc(var(--inset-top, env(safe-area-inset-top, 0px)) + 6px) 12px 6px;
   background: var(--md-surface);
 }
 .top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; }
@@ -296,8 +299,8 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 .tile:not(.expanded):not(.theater) .bar { height: 32px; }
 .tile.expanded .bar,
 .tile.theater .bar {
-  height: calc(44px + env(safe-area-inset-top));
-  padding-top: env(safe-area-inset-top);
+  height: calc(44px + var(--inset-top, env(safe-area-inset-top, 0px)));
+  padding-top: var(--inset-top, env(safe-area-inset-top, 0px));
 }
 .tile .label {
   flex: 1;
@@ -472,7 +475,7 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 }
 body.theater-on { overflow: hidden; }
 .tile.theater .acts,
-.tile.theater .pad { bottom: calc(16px + env(safe-area-inset-bottom)); }
+.tile.theater .pad { bottom: calc(16px + var(--inset-bottom, env(safe-area-inset-bottom, 0px))); }
 
 /* 云台方向盘：52dp 圆形，触控更稳 */
 .tile .pad {
@@ -774,12 +777,12 @@ body.theater-on { overflow: hidden; }
   max-height: none;
   min-height: 0;
   flex: 1 1 auto;
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--inset-bottom, env(safe-area-inset-bottom, 0px));
 }
 .tile .clips .empty { padding: 14px; color: var(--md-on-surface-variant); font-size: 13px; text-align: center; }
 
 /* ---------- 页脚 / 提示 ---------- */
-.foot { flex: none; display: flex; justify-content: center; padding: 6px 12px max(8px, env(safe-area-inset-bottom)); }
+.foot { flex: none; display: flex; justify-content: center; padding: 6px 12px calc(var(--inset-bottom, env(safe-area-inset-bottom, 0px)) + 8px); }
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -887,11 +890,17 @@ body.theater-on { overflow: hidden; }
 
 
 /* ---------- 底部主导航 ---------- */
+/* 固定在窗口底部：.screen 是 position:fixed 铺满全屏，把它放在文档流里
+   会被整屏盖住（能看见但点不到），所以这里同样 fixed 并加 z-index。 */
 .tabs {
-  flex: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
   display: flex;
   gap: 6px;
-  padding: 6px 12px max(8px, env(safe-area-inset-bottom));
+  padding: 6px 12px calc(var(--inset-bottom, env(safe-area-inset-bottom, 0px)) + 8px);
   background: var(--md-surface);
   border-top: 1px solid var(--md-outline-variant);
 }
@@ -909,6 +918,9 @@ body.theater-on { overflow: hidden; }
 }
 .tab.is-active { background: var(--md-primary-container); color: var(--md-on-primary-container); }
 .tab:active { opacity: .75; }
+
+/* 有底部导航的屏要留出导航高度，避免最后一格画面被盖住。 */
+#wall, #dash { padding-bottom: calc(var(--tabs-h, 58px) + var(--inset-bottom, env(safe-area-inset-bottom, 0px))); }
 
 /* ---------- 数据看板 ---------- */
 .dash-main {
@@ -949,7 +961,7 @@ body.theater-on { overflow: hidden; }
   flex-direction: column;
   border-radius: 20px 20px 0 0;
   background: var(--md-surface-container-lowest);
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-bottom: calc(var(--inset-bottom, env(safe-area-inset-bottom, 0px)) + 10px);
 }
 .sheet-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 16px 16px 10px; }
 .sheet-head h2 { flex: 1; min-width: 0; font-size: 17px; margin: 0; }

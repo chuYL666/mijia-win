@@ -9,15 +9,23 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
 class MainActivity : TauriActivity() {
   private var nativeVideo: NativeVideoOverlay? = null
+  private var injected = false
+  private var injectedTop = 0
+  private var injectedBottom = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     installCrashLogger()
@@ -27,6 +35,7 @@ class MainActivity : TauriActivity() {
     bootLog("KT super.onCreate 返回")
     current = this
     nativeVideo = NativeVideoOverlay(this).also { it.attach() }
+    installInsetsBridge()
     bootLog("KT 原生视频层就绪")
     // WebView 的 getUserMedia 只有在应用本身已拿到 RECORD_AUDIO 时才能被授予。
     // 缺少运行时权限时，WebView 的权限授予会抛异常直接把进程带崩（表现为闪退），
@@ -42,6 +51,63 @@ class MainActivity : TauriActivity() {
     }
   }
 
+
+  /// targetSdk 35 起系统强制 edge-to-edge，WebView 会一直画到状态栏与导航栏下面，
+  /// 而 WebView 里 env(safe-area-inset-*) 恒为 0。这里把系统栏真实高度换算成 dp
+  /// 注入成 CSS 变量（--inset-top / --inset-bottom），前端据此留出安全区。
+  private fun installInsetsBridge() {
+    val decor = window.decorView
+    ViewCompat.setOnApplyWindowInsetsListener(decor) { view, insets ->
+      val bars = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+      )
+      pushInsets(bars.top, bars.bottom)
+      ViewCompat.onApplyWindowInsets(view, insets)
+    }
+    ViewCompat.requestApplyInsets(decor)
+  }
+
+  private fun pushInsets(topPx: Int, bottomPx: Int) {
+    val density = resources.displayMetrics.density.coerceAtLeast(0.75f)
+    val top = (topPx / density).toInt()
+    val bottom = (bottomPx / density).toInt()
+    if (injected && top == injectedTop && bottom == injectedBottom) return
+    injectedTop = top
+    injectedBottom = bottom
+    injected = true
+    applyInsetsScript()
+  }
+
+  private fun applyInsetsScript() {
+    val web = findWebView(window.decorView) ?: return
+    // Kotlin 的字符串字面量会在换行处断句，行首的 + 会被当成一元加号，
+    // 所以这里先写成模板再压成一行，避免续行歧义。
+    val script = """
+      (function(){var d=document.documentElement;if(!d)return;
+      d.style.setProperty('--inset-top','${injectedTop}px');
+      d.style.setProperty('--inset-bottom','${injectedBottom}px');
+      window.__miHomeInsets={top:${injectedTop},bottom:${injectedBottom}};})()
+    """.trimIndent().replace("\n", "")
+    web.evaluateJavascript(script, null)
+  }
+
+  private fun findWebView(root: View): WebView? {
+    if (root is WebView) return root
+    if (root is ViewGroup) {
+      for (index in 0 until root.childCount) {
+        val found = findWebView(root.getChildAt(index))
+        if (found != null) return found
+      }
+    }
+    return null
+  }
+
+  override fun onResume() {
+    super.onResume()
+    // 页面可能晚于 insets 回调加载完成，恢复前台时补注入几次。
+    window.decorView.postDelayed({ applyInsetsScript() }, 300)
+    window.decorView.postDelayed({ applyInsetsScript() }, 1200)
+  }
 
   private fun bootLog(text: String) {
     runCatching {
