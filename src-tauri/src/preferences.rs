@@ -62,6 +62,9 @@ pub struct PreferenceView {
     pub room_orders: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub router_common_devices: BTreeMap<String, Vec<String>>,
+    /// 数据看板的室内温湿度来源设备；为空时自动挑选温湿度计。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climate_device_id: Option<String>,
 }
 
 impl PreferenceView {
@@ -130,6 +133,11 @@ pub enum PreferenceChange {
         device_ids: Vec<String>,
     },
     ResetOrder,
+    /// 指定数据看板温度/湿度的来源设备；`did` 为空表示改回自动挑选。
+    SetClimateDevice {
+        #[serde(default)]
+        did: Option<String>,
+    },
 }
 
 #[derive(Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -152,6 +160,8 @@ struct HomePreferences {
     room_orders: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     router_common_devices: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    climate_device_id: Option<String>,
 }
 
 impl HomePreferences {
@@ -283,6 +293,10 @@ impl PreferenceStore {
                         .room_orders
                         .iter()
                         .any(|(room, ids)| !valid_id(room) || !valid_ids(ids))
+                    || home
+                        .climate_device_id
+                        .as_deref()
+                        .is_some_and(|did| !valid_id(did))
             })
         {
             return Err(storage_error());
@@ -348,6 +362,7 @@ impl PreferenceStore {
             router_common_devices: home
                 .map(|h| h.router_common_devices.clone())
                 .unwrap_or_default(),
+            climate_device_id: home.and_then(|h| h.climate_device_id.clone()),
         }
     }
     pub fn change(
@@ -561,6 +576,15 @@ impl PreferenceStore {
                 if let Some(home) = document.homes.get_mut(home_id) {
                     home.room_orders.clear();
                 }
+            }
+            PreferenceChange::SetClimateDevice { did } => {
+                if let Some(did) = did.as_deref() {
+                    if !valid_id(did) || !devices.iter().any(|d| d.did == did) {
+                        return Err(AppError::invalid("该设备已不在当前家庭中，请重新选择。"));
+                    }
+                }
+                let home = document.homes.entry(home_id.into()).or_default();
+                home.climate_device_id = did;
             }
         }
         if document.homes.len() > 256 {

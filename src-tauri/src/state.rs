@@ -918,7 +918,31 @@ impl AppState {
                 .ok_or_else(AppError::stale)?;
             (cloud, inner.devices.clone(), owner)
         };
-        let load = crate::dashboard::load(&cloud, &self.specs, &devices, &owner, hours);
+        let load = async {
+            // 设置里的「室内温湿度来源」；读不到就按自动（温湿度计）处理。
+            let scope =
+                PreferenceStore::scope(&cloud.credentials.user_id, &cloud.credentials.region);
+            let home = home_id.clone();
+            let climate = tokio::task::spawn_blocking(move || {
+                PreferenceStore::new()
+                    .ok()?
+                    .view(&scope, &home)
+                    .ok()?
+                    .climate_device_id
+            })
+            .await
+            .ok()
+            .flatten();
+            crate::dashboard::load(
+                &cloud,
+                &self.specs,
+                &devices,
+                &owner,
+                hours,
+                climate.as_deref(),
+            )
+            .await
+        };
         // 面板 + 历史 + 用电统计都是云端往返，留足 40 秒，别让首屏加载被误判超时。
         let result = tokio::time::timeout(Duration::from_secs(40), load)
             .await
