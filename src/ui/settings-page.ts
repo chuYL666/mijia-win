@@ -17,10 +17,8 @@ type SettingsList='monitor'|'homeHidden'|'hidden';
 const categories=[
  {id:'application',title:'应用与启动',home:false},
  {id:'display',title:'显示与排列',home:false},
- {id:'desktop',title:'桌面卡片',home:false},
  {id:'monitor',title:'监控设置',home:false},
  {id:'mcp',title:'MCP',home:false},
- {id:'hidden',title:'隐藏设备',home:true},
  {id:'about',title:'关于',home:false},
 ]as const;
 export type SettingsCategory=typeof categories[number]['id'];
@@ -96,16 +94,16 @@ export function settingsPage(props:SettingsProps):HTMLElement{
   const label=element('header','settings-section-heading',heading);if(context){const name=element('span','settings-section-context',context);name.setAttribute('aria-description',context);label.append(name);}
   const group=element('section','settings-section',label,card);group.setAttribute('aria-label',title);group.dataset.settingsFocusGroup=heading.dataset.focusKey;content.append(group);
  };
- const mediaControls=()=>settingsGroup('截图与录制',mediaStorageSettings());
- if(props.error&&(category==='monitor'||categories.find(item=>item.id===category)?.home)){const retry=button('重试','button button-small button-secondary',props.retry);retry.dataset.focusKey='settings-preferences-retry';const error=element('div','settings-error',element('span','',props.error.message),retry);error.setAttribute('role','alert');content.append(error);}
- if(category==='application'||category==='mcp'||category==='about'){section(category,category==='application'?'应用与启动':category==='about'?'关于':'MCP',props.application?.card(category,panelView)??element('p','settings-empty','设置暂不可用'));return page;}
- if(category==='desktop'){
+ const desktopSection=()=>{
   const desktop=desktopGridSettings(panelView.desktopPaddingDrafts??=new Map(),panelView);
   desktop.addEventListener('desktop-settings-ready',()=>{if(page.isConnected&&page.parentNode)restoreSettingsView(page.parentNode,view);},{once:true});
-  section('desktop','桌面卡片',desktop);return page;
- }
+  section('desktop','桌面卡片',desktop);
+ };
+ const mediaControls=()=>settingsGroup('截图与录制',mediaStorageSettings());
+ if(props.error&&(category==='monitor'||category==='display')){const retry=button('重试','button button-small button-secondary',props.retry);retry.dataset.focusKey='settings-preferences-retry';const error=element('div','settings-error',element('span','',props.error.message),retry);error.setAttribute('role','alert');content.append(error);}
+ if(category==='application'||category==='mcp'||category==='about'){section(category,category==='application'?'应用与启动':category==='about'?'关于':'MCP',props.application?.card(category,panelView)??element('p','settings-empty','设置暂不可用'));return page;}
  const preferences=props.preferences;
- if(!preferences){const content=element('div','settings-groups',element('div','settings-card',props.loading?deviceWait(undefined,'设置'):element('p','settings-empty','设置暂不可用')));if(category==='monitor')content.append(mediaControls());section(category,categories.find(item=>item.id===category)!.title,content);return page;}
+ if(!preferences){const content=element('div','settings-groups',element('div','settings-card',props.loading?deviceWait(undefined,'设置'):element('p','settings-empty','设置暂不可用')));if(category==='monitor')content.append(mediaControls());section(category,categories.find(item=>item.id===category)!.title,content);if(category==='display')desktopSection();return page;}
  page.setAttribute('aria-busy',String(props.pending));
  const lists=new Map<SettingsList,{header:HTMLButtonElement;panel:HTMLElement;populate:()=>HTMLElement;ready:boolean;count:number}>();
  const expand=(id?:SettingsList)=>{
@@ -128,7 +126,23 @@ export function settingsPage(props:SettingsProps):HTMLElement{
  ]as const){const toggle=button('',`settings-toggle${checked?' checked':''}`,()=>props.change({operation,value:!checked}));toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(checked));toggle.setAttribute('aria-label',label);toggle.dataset.focusKey=key;destination.append(element('div','settings-row',settingsCopy(label,description),toggle));}
  const reset=button('恢复米家排序','settings-action',()=>props.change({operation:'resetOrder'}));reset.disabled=!Object.keys(preferences.roomOrders).length;reset.dataset.focusKey='reset-order';
  order.append(element('div','settings-row',settingsCopy('设备排序','清除自定义排序，使用米家中的排列顺序'),reset));options.append(settingsGroup('设备显示',display),settingsGroup('设备排列',order));section('display','显示与排列',options);
- return page;}
+ if(!panelView.listContext){panelView.listContext='hidden';panelView.expanded='hidden';}
+ const hiddenCard=element('div','settings-groups');
+ for(const[id,title,ids,operation,className]of[
+  ['homeHidden','仅在全屋隐藏',preferences.homeHiddenDeviceIds??[],'setHomeHidden','home-hidden-devices'],
+  ['hidden','已隐藏设备',preferences.hiddenDeviceIds,'setHidden','hidden-devices'],
+ ]as const){hiddenCard.append(disclosure(id,title,ids.length,`${ids.length} 台`,()=>{
+  const list=element('div',`settings-hidden-devices ${className}`);
+  for(const did of ids){const device=props.devices.find(d=>d.did===did),restore=button('取消隐藏','settings-action',()=>props.change({operation,did,hidden:false}));restore.setAttribute('aria-label',`${title}，取消隐藏${device?.name??'已移除的设备'}`);restore.dataset.focusKey=`restore-${operation}-${did}`;
+   const titleNode=element('strong','',device?.name??'已移除的设备');titleNode.setAttribute('aria-description',titleNode.textContent??'');
+   const name=element('div','settings-device-name',titleNode,element('small','',device?`${device.roomName||'未分配房间'} · ${device.online?'在线':preferences.hideOffline?'离线，自动隐藏中':'离线'}`:'此设备已不在当前家庭'));
+   const artwork=device?props.artwork(device):element('span','device-artwork',icon('device'));artwork.classList.add('settings-device-artwork');
+   list.append(element('div','settings-row hidden-device-row',artwork,name,restore));}
+  return list;
+ },id==='homeHidden'?'仅在全屋视图中隐藏，房间内仍可查看':'在全屋和房间内隐藏，可随时恢复'));}
+ section('hidden','隐藏设备',hiddenCard);
+ desktopSection();
+ }
  if(category==='monitor'){
  const all=!!preferences.monitorAllHomes,catalog=props.monitorCatalog,view=catalog?.data,monitor=preferences.monitor??{enabled:false,excludedDeviceIds:[]};
  const cameras=all?(view?.homes.flatMap(h=>h.devices)??[]):props.devices.filter(monitorEligible),selected=all?(view?selectedMonitorMembers(view).length:0):cameras.filter(device=>!monitor.excludedDeviceIds.includes(device.did)).length;
@@ -152,22 +166,6 @@ export function settingsPage(props:SettingsProps):HTMLElement{
  },'',true),mediaControls());
  if(all&&(catalog?.loading||catalog?.error||view?.incomplete)){const status=element('div','settings-card settings-row',element('p','settings-caption',catalog?.loading?'正在读取摄像头列表':catalog?.error||'部分家庭读取失败，当前列表不完整'));if(!catalog?.loading)status.append(button('重试','settings-action',()=>{void catalog?.load(true);}));monitorContent.insertBefore(status,monitorContent.lastChild);}
  section('monitor','监控设置',monitorContent);
- }else{
- if(!panelView.listContext){panelView.listContext='hidden';panelView.expanded='hidden';}
- const hiddenCard=element('div','settings-groups');
- for(const[id,title,ids,operation,className]of[
-  ['homeHidden','仅在全屋隐藏',preferences.homeHiddenDeviceIds??[],'setHomeHidden','home-hidden-devices'],
-  ['hidden','已隐藏设备',preferences.hiddenDeviceIds,'setHidden','hidden-devices'],
- ]as const){hiddenCard.append(disclosure(id,title,ids.length,`${ids.length} 台`,()=>{
-  const list=element('div',`settings-hidden-devices ${className}`);
-  for(const did of ids){const device=props.devices.find(d=>d.did===did),restore=button('取消隐藏','settings-action',()=>props.change({operation,did,hidden:false}));restore.setAttribute('aria-label',`${title}，取消隐藏${device?.name??'已移除的设备'}`);restore.dataset.focusKey=`restore-${operation}-${did}`;
-   const titleNode=element('strong','',device?.name??'已移除的设备');titleNode.setAttribute('aria-description',titleNode.textContent??'');
-   const name=element('div','settings-device-name',titleNode,element('small','',device?`${device.roomName||'未分配房间'} · ${device.online?'在线':preferences.hideOffline?'离线，自动隐藏中':'离线'}`:'此设备已不在当前家庭'));
-   const artwork=device?props.artwork(device):element('span','device-artwork',icon('device'));artwork.classList.add('settings-device-artwork');
-   list.append(element('div','settings-row hidden-device-row',artwork,name,restore));}
-  return list;
- },id==='homeHidden'?'仅在全屋视图中隐藏，房间内仍可查看':'在全屋和房间内隐藏，可随时恢复'));}
- section('hidden','隐藏设备',hiddenCard);
  }
  // A metadata load can temporarily make the all-home list empty. Preserve the
  // user's disclosure state so the grouped list reappears when loading finishes.

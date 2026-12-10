@@ -177,6 +177,21 @@ fn supplemental_category(category: &str) -> bool {
         | "switch" | "relay" | "control-panel" | "temperature-humidity-sensor" | "thermometer"
         | "weather-sensor" | "air-monitor" | "air-quality-sensor" | "water-purifier"
         | "fridge" | "refrigerator" | "washer")
+        || generic_category(category)
+}
+
+// Categories whose large card is compiled from standard MIoT service/property names
+// instead of per-model tables. Adding a category here makes future devices of the
+// same kind eligible automatically, without another hardcoded model entry.
+fn generic_category(category: &str) -> bool {
+    // Only categories whose standard MIoT properties compile into controls with
+    // unambiguous meaning and cloud-read values that mirror the readings already
+    // verified on 1.3.18 (temperature / humidity / power / battery). Camera,
+    // router, story-machine and scale are deliberately excluded: their spec only
+    // yields semantically wrong or low-value controls (camera "volume" instead
+    // of view/night-vision, router "brightness" from the indicator service,
+    // story-machine has no playback state, scale has no readable property).
+    matches!(category, "outlet" | "heater" | "moxibustion" | "cooker" | "toothbrush")
 }
 
 fn has_apk_layout(config: &ConfigBundle, category: &str) -> bool {
@@ -295,6 +310,9 @@ fn compile_apk(
 
 // Desktop-authored layouts. Match standard service/property identities, not labels or model prefixes.
 fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, category: &str) -> Option<PresentationPlan> {
+    if generic_category(category) {
+        return compile_generic(device, panel, urn, category);
+    }
     let unique = |services: &[&str], name: &str| {
         let mut fields = panel.services.iter().filter(|s| services.contains(&s.name.as_str()))
             .flat_map(|s| &s.properties).filter(|p| p.name == name && readable(p));
@@ -439,6 +457,112 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
             rows.push(readings.into_iter().rev().take(3).map(|(p,title)| make(p, READING, title, display_unit(p), None)).collect());
         }
     }
+    Some(PresentationPlan { template, rows, controls })
+}
+
+// Capability-driven large card for categories that have no curated layout table.
+// Everything is matched by standard MIoT service/property identity (never by model or
+// label), so a newly added device of one of these categories becomes large-card
+// eligible as soon as it exposes the standard properties below.
+fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, _category: &str) -> Option<PresentationPlan> {
+    let writable = |p: &Property| p.access.iter().any(|a| a == "write")
+        && crate::capabilities::property_write_allowed(panel, p.siid, p.piid);
+    let adjustment = |p: &Property| {
+        if !writable(p) { return None; }
+        if let Some(options) = &p.value_list {
+            return ((2..=8).contains(&options.len()) && options.iter().enumerate().all(|(i, option)|
+                !option.description.is_empty() && crate::spec::validate_value(p, &option.value).is_ok()
+                && !options[..i].iter().any(|old| old.value == option.value))).then_some(3);
+        }
+        let [min, max, step] = p.value_range.as_deref()? else { return None; };
+        let endpoint = |n: f64| if matches!(p.format.as_str(), "float" | "double") {
+            json!(n)
+        } else if n.fract() != 0. || step.fract() != 0. {
+            Value::Null
+        } else if p.format.starts_with('u') && n >= 0. {
+            json!(n as u64)
+        } else { json!(n as i64) };
+        (min.is_finite() && max.is_finite() && step.is_finite() && min < max && *step > 0.
+            && step <= &(max - min) && crate::spec::validate_value(p, &endpoint(*min)).is_ok()
+            && crate::spec::validate_value(p, &endpoint(*max)).is_ok())
+            .then_some(if p.name == "target-temperature" && p.unit.as_deref() == Some("celsius") { 4 } else { 5 })
+    };
+    let fields: Vec<_> = panel.services.iter().flat_map(|s| s.properties.iter().map(|p| {
+        (&s.name, p.siid, p.piid, &p.name, &p.format, &p.access, &p.unit, &p.value_range, &p.value_list, &p.unsupported_reason)
+    })).collect();
+    let template = digest(&("generic-large-v1", urn, crate::widget_layout::device_fingerprint(device), fields));
+    let mut controls = Vec::new();
+    let mut rows = Vec::new();
+    let mut make = |p: &Property, kind, title: &'static str, unit: &str, dependency: Option<(&Property, Value)>| {
+        let id = digest(&(&template, p.siid, p.piid));
+        let (dependencies, operations) = dependency.map_or_else(|| (vec![], vec![]), |(dep, value)| {
+            let matcher = json!({"value": value});
+            (vec![Dependency { matcher: matcher.clone(), property: dep.clone() }], vec![json!({"enable_status":[matcher]})])
+        });
+        controls.push(ControlPlan { id: id.clone(), item: json!({"prop":{"prop_unit":unit}}), actions: vec![],
+            appearance: match kind { 4 => Some("temperature"), _ => None },
+            curtain_opening: None, display_label: Some(title),
+            gate: CardPlan { device: device.clone(), kind: "control", card_type: kind, primary: p.clone(),
+                target: p.clone(), operations, dependencies, unresolved_dependency: false, urn: urn.into() } });
+        id
+    };
+
+    // Primary power switch: a readable + writable boolean "on" that must be unique inside
+    // its service. Prefer the services that actually own the device's main power.
+    let power_services = ["switch", "heater", "moxibustion", "camera-control", "speaker", "light", "indicator-light"];
+    let power = power_services.iter().find_map(|svc| {
+        let mut matches = panel.services.iter().filter(|s| s.name == *svc)
+            .flat_map(|s| &s.properties).filter(|p| p.name == "on" && readable(p) && writable(p)
+                && p.format == "bool" && [true, false].into_iter().all(|v| power_value(p, v).is_some()));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    });
+
+    // One primary adjustment (mode / temperature / level / volume / brightness / position).
+    let adjustment_names: &[(&str, &str)] = &[
+        ("target-temperature", "目标温度"), ("mode", "模式"), ("fan-level", "风速"),
+        ("speed-level", "风速"), ("volume", "音量"), ("brightness", "亮度"),
+        ("target-position", "目标位置"), ("target-time", "时长"), ("target-humidity", "目标湿度"),
+    ];
+    let adjustment_prop = adjustment_names.iter().find_map(|(name, _)| {
+        let mut matches = panel.services.iter().flat_map(|s| &s.properties)
+            .filter(|p| p.name == *name && readable(p));
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }).filter(|p| adjustment(p).is_some());
+
+    if let Some(on) = power {
+        rows.push(vec![make(on, 1, "电源", "", None)]);
+    }
+    if let Some(p) = adjustment_prop {
+        let (kind, title) = adjustment_names.iter().find(|(name, _)| *name == p.name)
+            .map(|(_name, title)| (adjustment(p).unwrap_or(5), *title)).unwrap_or((5, "调节"));
+        let dependency = power.and_then(|on| [true, false].into_iter().find_map(|v| power_value(on, v))
+            .map(|v| (on, json!(semantic_value(on, &v)))));
+        rows.push(vec![make(p, kind, title, display_unit(p), dependency)]);
+    }
+
+    // Readings for capability-only devices (router / cooker / camera storage / etc.).
+    let reading_fields: &[(&str, &str)] = &[
+        ("temperature", "温度"), ("relative-humidity", "湿度"), ("electric-power", "功率"),
+        ("power-consumption", "用电量"), ("download-speed", "下载速度"), ("upload-speed", "上传速度"),
+        ("connected-device-number", "联网设备"), ("left-time", "剩余时间"), ("remaining-time", "剩余时间"),
+        ("storage-free-space", "剩余存储"), ("battery-level", "电量"),
+    ];
+    let mut seen = HashSet::new();
+    let readings: Vec<_> = reading_fields.iter().rev().filter_map(|&(name, title)| {
+        let mut matches = panel.services.iter().flat_map(|s| &s.properties)
+            .filter(|p| p.name == name && readable(p) && p.format != "string" && p.format != "bool");
+        let p = matches.next()?;
+        matches.next().is_none().then_some(p)?;
+        seen.insert(title).then_some((p, title))
+    }).collect();
+    if !readings.is_empty() {
+        rows.push(readings.into_iter().rev().take(3).map(|(p, title)| make(p, READING, title, display_unit(p), None)).collect());
+    }
+
+    // A device only qualifies when the rules found a real control or at least one reading.
+    if rows.is_empty() { return None; }
     Some(PresentationPlan { template, rows, controls })
 }
 
@@ -1384,6 +1508,79 @@ mod tests {
         let p =
             crate::spec::parse_panel(&d, &json!({"type":d.spec_type,"services":services})).unwrap();
         (d, p)
+    }
+    fn fixture_panel(category: &str, services: Vec<Value>) -> (Device, DevicePanel) {
+        let d: Device = serde_json::from_value(json!({
+            "did":"mock","name":"Mock","model":"fixture.generic.v1","online":true,
+            "roomId":"room","roomName":"Room",
+            "specType":format!("urn:miot-spec-v2:device:{category}:00000000:fixture:1")
+        })).unwrap();
+        let p = crate::spec::parse_panel(&d, &json!({"type":d.spec_type,"services":services})).unwrap();
+        (d, p)
+    }
+    fn generic_categories_are_eligible() {
+        for category in ["outlet", "heater", "moxibustion", "cooker", "toothbrush"] {
+            assert!(generic_category(category), "{category} should be generic");
+            assert!(supplemental_category(category), "{category} should be supplemental");
+        }
+    }
+    #[test]
+    fn generic_categories_are_in_the_whitelist() { generic_categories_are_eligible(); }
+    #[test]
+    fn ambiguous_categories_are_not_generic() {
+        for category in ["camera", "router", "story-machine", "scale"] {
+            assert!(!generic_category(category), "{category} must not be a generic large card");
+            assert!(!supplemental_category(category), "{category} must not gain a large card option");
+        }
+    }
+    #[test]
+    fn outlet_large_card_has_power_and_power_reading() {
+        let (d, panel) = fixture_panel("outlet", vec![
+            service(2, "switch", vec![prop(1, "on", "bool", json!({}))], &[]),
+            service(3, "power-consumption", vec![
+                prop(1, "electric-power", "float", json!({"access":["read","notify"],"unit":"watt"})),
+            ], &[]),
+        ]);
+        let plan = compile(&config(), &d, &panel).unwrap();
+        assert!(plan.rows.iter().flatten().any(|id| plan.controls.iter()
+            .any(|c| &c.id == id && c.gate.card_type == 1)), "power switch");
+        assert!(plan.controls.iter().any(|c| c.gate.card_type == READING
+            && c.gate.primary.name == "electric-power"), "electric power reading");
+    }
+    #[test]
+    fn heater_large_card_has_power_temperature_and_environment_readings() {
+        let (d, panel) = fixture_panel("heater", vec![
+            service(2, "heater", vec![
+                prop(1, "on", "bool", json!({})),
+                prop(2, "target-temperature", "float", json!({"value-range":[16,30,0.5],"unit":"celsius"})),
+            ], &[]),
+            service(3, "environment", vec![
+                prop(1, "temperature", "float", json!({"access":["read","notify"],"unit":"celsius"})),
+                prop(2, "relative-humidity", "uint8", json!({"access":["read","notify"],"unit":"percentage"})),
+            ], &[]),
+        ]);
+        let plan = compile(&config(), &d, &panel).unwrap();
+        assert!(plan.controls.iter().any(|c| c.gate.card_type == 4
+            && c.gate.primary.name == "target-temperature"), "temperature stepper");
+        assert!(plan.controls.iter().filter(|c| c.gate.card_type == READING).count() >= 2, "environment readings");
+    }
+    #[test]
+    fn router_has_no_large_card() {
+        let (d, panel) = fixture_panel("router", vec![
+            service(2, "router", vec![
+                prop(1, "download-speed", "float", json!({"access":["read","notify"]})),
+                prop(2, "upload-speed", "float", json!({"access":["read","notify"]})),
+                prop(3, "connected-device-number", "uint16", json!({"access":["read","notify"]})),
+            ], &[]),
+        ]);
+        assert!(compile(&config(), &d, &panel).is_none(), "router excluded from generic large cards");
+    }
+    #[test]
+    fn scale_has_no_large_card() {
+        let (d, panel) = fixture_panel("scale", vec![
+            service(2, "scale", vec![prop(1, "weight-data", "uint32", json!({"access":[]}))], &[]),
+        ]);
+        assert!(compile(&config(), &d, &panel).is_none(), "scale has no readable property -> no large card");
     }
     fn readings(p: &PresentationPlan) -> Values {
         let mut v = Values::new();
