@@ -20,7 +20,9 @@ const toggle=(id:string,label:string,value:boolean)=>({id,kind:'toggle' as const
 const slider=(id:string,label:string,value:number,unit:string,range:SliderRange)=>({id,kind:'slider' as const,label,value,unit,range});
 const reading=(id:string,label:string,text:string)=>({id,kind:'reading' as const,label,value:null,state:text});
 
-// 与 compile_generic + 真实 spec 缓存一致：保留 5 类，剔除 camera/router/story-machine/scale。
+// 与 compile_generic + 真实 spec 缓存一致：放行 7 类，剔除 camera/scale。
+// 新增 router（纯读数：联网设备/上下行速度，屏蔽指示灯电源/亮度）与
+// story-machine（音量调节 + 播放状态读数，灯光开关因意义低已省略）。
 // 每个控件标注的 siid:piid 为真实绑定属性；数值为示例（云端实拉后替换）。
 const items:Item[]=[
   {
@@ -58,9 +60,24 @@ const items:Item[]=[
     controls:[reading('b','电量','85 %')],
     rows:[['b']],
   },
+  {
+    device:{did:'rt1',name:'小米路由器',model:'xiaomi.router.ra50',specType:'urn:miot-spec-v2:device:router:0000A036:xiaomi:ra50:1',online:true,roomId:'r1',roomName:'一楼客厅'} as Device,
+    caption:'一楼客厅 | 联网设备 12 台（纯读数，屏蔽指示灯电源/亮度）',
+    caption2:'联网设备 2:3 · 下载速度 2:1 · 上传速度 2:2（指示灯开关/亮度不作为电源/调节）',
+    controls:[reading('dev','联网设备','12 台'),reading('down','下载速度','8.4 MB/s'),reading('up','上传速度','1.2 MB/s')],
+    rows:[['dev','down','up']],
+  },
+  {
+    device:{did:'sm1',name:'故事机',model:'jiqid.story.v1',specType:'urn:miot-spec-v2:device:story-machine:0000A05B:jiqid:v1:1',online:true,roomId:'r3',roomName:'出租屋卧室'} as Device,
+    caption:'出租屋卧室 | 播放中 · 音量 40%（灯光开关意义低，已省略）',
+    caption2:'音量 2:1[0–100] · 播放状态 3:1',
+    controls:[slider('v','音量',40,'%',{min:0,max:100,step:1}),reading('state','播放状态','播放中')],
+    rows:[['v'],['state']],
+  },
 ];
 
 const grid=element('div','device-grid');
+const legendLines:string[]=[];
 for(const item of items){
   const controls=item.controls.map(c=>({
     ...c,
@@ -82,9 +99,14 @@ for(const item of items){
     artwork:deviceArtwork(item.device),caption:item.caption,selected:false,
     open:()=>{},activate:()=>{},presentation,activateControl:()=>{},
   });
-  const note=element('div','generic-bind-note');note.textContent=item.caption2;
-  card.append(note);
   grid.append(card);
+  legendLines.push(`${item.device.name}：${item.caption2}`);
 }
 content.append(grid);
 sizeDeviceGrid(grid,items.map(i=>i.device.did),false,undefined,2);
+
+// 属性绑定说明放在网格下方，避免标注压住卡片读数（真机没有这层标注）。
+const legend=element('div','bind-legend');
+legend.append(element('b','','真实 spec 属性绑定（siid:piid）'));
+for(const line of legendLines)legend.append(element('div','',line));
+content.append(legend);
