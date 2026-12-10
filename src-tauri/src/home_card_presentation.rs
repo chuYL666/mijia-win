@@ -186,12 +186,15 @@ fn supplemental_category(category: &str) -> bool {
 fn generic_category(category: &str) -> bool {
     // Only categories whose standard MIoT properties compile into controls with
     // unambiguous meaning and cloud-read values that mirror the readings already
-    // verified on 1.3.18 (temperature / humidity / power / battery). Camera,
-    // router, story-machine and scale are deliberately excluded: their spec only
-    // yields semantically wrong or low-value controls (camera "volume" instead
-    // of view/night-vision, router "brightness" from the indicator service,
-    // story-machine has no playback state, scale has no readable property).
-    matches!(category, "outlet" | "heater" | "moxibustion" | "cooker" | "toothbrush")
+    // verified on 1.3.18 (temperature / humidity / power / battery). Router and
+    // story-machine are included with category-specific rules below so their
+    // card shows only real readings/states, never the indicator-light "power"
+    // or "brightness" that make no sense for a router. Camera and scale stay
+    // excluded: camera's core is the live view (home cards cannot render it and
+    // its spec only yields volume/night-vision toggles), and scale exposes no
+    // readable property at all (weight comes from the dedicated scale API).
+    matches!(category, "outlet" | "heater" | "moxibustion" | "cooker" | "toothbrush"
+        | "router" | "story-machine")
 }
 
 fn has_apk_layout(config: &ConfigBundle, category: &str) -> bool {
@@ -464,7 +467,16 @@ fn compile_supplemental(device: &Device, panel: &DevicePanel, urn: &str, categor
 // Everything is matched by standard MIoT service/property identity (never by model or
 // label), so a newly added device of one of these categories becomes large-card
 // eligible as soon as it exposes the standard properties below.
-fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, _category: &str) -> Option<PresentationPlan> {
+fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, category: &str) -> Option<PresentationPlan> {
+    // Routers expose a writable "on" and a "brightness" only on the indicator-light
+    // service. Those are not the router's power/level: showing them as a power
+    // toggle or brightness slider is semantically wrong. Keep routers as pure
+    // reading cards (connected devices / up-/download speed) instead.
+    // Story machines only have an ambient light "on" plus volume and playback
+    // state. The light toggle is low value and three control rows overflow the
+    // large card, so keep volume + playback state (two rows) only.
+    let router = category == "router";
+    let story = category == "story-machine";
     let writable = |p: &Property| p.access.iter().any(|a| a == "write")
         && crate::capabilities::property_write_allowed(panel, p.siid, p.piid);
     let adjustment = |p: &Property| {
@@ -510,13 +522,13 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, _category: &
     // Primary power switch: a readable + writable boolean "on" that must be unique inside
     // its service. Prefer the services that actually own the device's main power.
     let power_services = ["switch", "heater", "moxibustion", "camera-control", "speaker", "light", "indicator-light"];
-    let power = power_services.iter().find_map(|svc| {
+    let power = (!router && !story).then(|| power_services.iter().find_map(|svc| {
         let mut matches = panel.services.iter().filter(|s| s.name == *svc)
             .flat_map(|s| &s.properties).filter(|p| p.name == "on" && readable(p) && writable(p)
                 && p.format == "bool" && [true, false].into_iter().all(|v| power_value(p, v).is_some()));
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
-    });
+    })).flatten();
 
     // One primary adjustment (mode / temperature / level / volume / brightness / position).
     let adjustment_names: &[(&str, &str)] = &[
@@ -524,12 +536,12 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, _category: &
         ("speed-level", "风速"), ("volume", "音量"), ("brightness", "亮度"),
         ("target-position", "目标位置"), ("target-time", "时长"), ("target-humidity", "目标湿度"),
     ];
-    let adjustment_prop = adjustment_names.iter().find_map(|(name, _)| {
+    let adjustment_prop = (!router).then(|| adjustment_names.iter().find_map(|(name, _)| {
         let mut matches = panel.services.iter().flat_map(|s| &s.properties)
             .filter(|p| p.name == *name && readable(p));
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
-    }).filter(|p| adjustment(p).is_some());
+    }).filter(|p| adjustment(p).is_some())).flatten();
 
     if let Some(on) = power {
         rows.push(vec![make(on, 1, "电源", "", None)]);
@@ -543,11 +555,13 @@ fn compile_generic(device: &Device, panel: &DevicePanel, urn: &str, _category: &
     }
 
     // Readings for capability-only devices (router / cooker / camera storage / etc.).
+    // playing-state gives story machines a real playback reading instead of the
+    // volume/indicator controls that carry no useful meaning on a card.
     let reading_fields: &[(&str, &str)] = &[
         ("temperature", "温度"), ("relative-humidity", "湿度"), ("electric-power", "功率"),
         ("power-consumption", "用电量"), ("download-speed", "下载速度"), ("upload-speed", "上传速度"),
         ("connected-device-number", "联网设备"), ("left-time", "剩余时间"), ("remaining-time", "剩余时间"),
-        ("storage-free-space", "剩余存储"), ("battery-level", "电量"),
+        ("storage-free-space", "剩余存储"), ("battery-level", "电量"), ("playing-state", "播放状态"),
     ];
     let mut seen = HashSet::new();
     let readings: Vec<_> = reading_fields.iter().rev().filter_map(|&(name, title)| {
@@ -829,6 +843,11 @@ fn label(text: &str) -> String {
         "startmop" => "开始拖地",
         "stopsweeping" => "停止",
         "startcharge" => "回充",
+        "playing" => "播放中",
+        "idle" => "待机",
+        "singleloop" => "单曲循环",
+        "albumloop" => "列表循环",
+        "albumrandomplay" => "随机播放",
         _ => text,
     }
     .into()
@@ -1519,7 +1538,7 @@ mod tests {
         (d, p)
     }
     fn generic_categories_are_eligible() {
-        for category in ["outlet", "heater", "moxibustion", "cooker", "toothbrush"] {
+        for category in ["outlet", "heater", "moxibustion", "cooker", "toothbrush", "router", "story-machine"] {
             assert!(generic_category(category), "{category} should be generic");
             assert!(supplemental_category(category), "{category} should be supplemental");
         }
@@ -1528,7 +1547,10 @@ mod tests {
     fn generic_categories_are_in_the_whitelist() { generic_categories_are_eligible(); }
     #[test]
     fn ambiguous_categories_are_not_generic() {
-        for category in ["camera", "router", "story-machine", "scale"] {
+        // Camera's core is the live view (not renderable in a home card) and its
+        // spec only yields volume/night-vision toggles; scale exposes no readable
+        // property. Both stay out of the generic large-card whitelist.
+        for category in ["camera", "scale"] {
             assert!(!generic_category(category), "{category} must not be a generic large card");
             assert!(!supplemental_category(category), "{category} must not gain a large card option");
         }
@@ -1565,15 +1587,48 @@ mod tests {
         assert!(plan.controls.iter().filter(|c| c.gate.card_type == READING).count() >= 2, "environment readings");
     }
     #[test]
-    fn router_has_no_large_card() {
+    fn router_large_card_has_network_readings_only() {
         let (d, panel) = fixture_panel("router", vec![
             service(2, "router", vec![
                 prop(1, "download-speed", "float", json!({"access":["read","notify"]})),
                 prop(2, "upload-speed", "float", json!({"access":["read","notify"]})),
                 prop(3, "connected-device-number", "uint16", json!({"access":["read","notify"]})),
             ], &[]),
+            // Indicator-light must not become the router's power/level controls.
+            service(3, "indicator-light", vec![
+                prop(1, "on", "bool", json!({"access":["read","write","notify"]})),
+                prop(2, "brightness", "uint8", json!({"access":["read","write","notify"],"value-range":[1,100,1]})),
+            ], &[]),
         ]);
-        assert!(compile(&config(), &d, &panel).is_none(), "router excluded from generic large cards");
+        let plan = compile(&config(), &d, &panel).expect("router should have a large card");
+        // Real network readings are present.
+        for name in ["download-speed", "upload-speed", "connected-device-number"] {
+            assert!(plan.controls.iter().any(|c| c.gate.primary.name == name && c.gate.card_type == READING),
+                "{name} should be a reading");
+        }
+        // No indicator-light power or brightness controls leaked onto the card.
+        assert!(plan.controls.iter().all(|c| c.gate.primary.name != "brightness"), "no indicator brightness");
+        assert!(plan.controls.iter().all(|c| !(c.gate.card_type == 1 && c.gate.primary.name == "on")), "no indicator power");
+    }
+    #[test]
+    fn story_machine_large_card_has_playback_state_and_volume() {
+        let (d, panel) = fixture_panel("story-machine", vec![
+            service(2, "speaker", vec![
+                prop(1, "volume", "uint8", json!({"access":["read","write","notify"],"value-range":[0,100,1]})),
+            ], &[]),
+            service(3, "play-control", vec![
+                prop(1, "playing-state", "uint8", json!({"access":["read","notify"],"value-list":[{"description":"Playing","value":1},{"description":"Idle","value":2}]})),
+            ], &[]),
+            service(4, "light", vec![
+                prop(1, "on", "bool", json!({"access":["read","write"]})),
+            ], &[]),
+        ]);
+        let plan = compile(&config(), &d, &panel).expect("story machine should have a large card");
+        assert!(plan.controls.iter().any(|c| c.gate.primary.name == "playing-state" && c.gate.card_type == READING), "playback state reading");
+        assert!(plan.controls.iter().any(|c| c.gate.primary.name == "volume"), "volume control");
+        // Ambient light toggle is omitted: low value and three rows overflow the card.
+        assert!(plan.controls.iter().all(|c| !(c.gate.card_type == 1 && c.gate.primary.name == "on")), "no light power toggle");
+        assert_eq!(plan.rows.len(), 2, "volume + playback state only");
     }
     #[test]
     fn scale_has_no_large_card() {
