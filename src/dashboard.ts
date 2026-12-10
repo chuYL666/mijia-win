@@ -437,14 +437,11 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  const panel=element('section','dashboard-sheet-panel');
  panel.setAttribute('role','dialog');
  panel.setAttribute('aria-label',title);
- const close=element('button','dashboard-sheet-close','关闭');
- close.type='button';
- close.dataset.focusKey='dashboard-sheet-close';
  const count=element('span','dashboard-sheet-count',`${devices.length} 台`);
+ // 不做「关闭」按钮：点遮罩、按 Esc 都能关，多一个按钮只是重复。
  panel.append(element('header','dashboard-sheet-head',
   element('h3','dashboard-sheet-title',title),
-  count,
-  close));
+  count));
  const list=element('div','dashboard-sheet-list');
  const rowFor=(device:Device)=>{
   const state=states?.[device.did],on=state?.on??null;
@@ -538,8 +535,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();closeDeviceSheet();}});
  document.body.append(overlay);
  sheet=overlay;
- close.addEventListener('click',closeDeviceSheet);
- close.focus();
+ // 没有关闭按钮，直接把焦点放到第一行（名称按钮或开关）上，键盘也能操作。
+ panel.tabIndex=-1;
+ (list.querySelector<HTMLElement>('[data-focus-key]')??panel).focus();
 }
 
 function clock(at:number|undefined):string{
