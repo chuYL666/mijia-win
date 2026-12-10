@@ -52,6 +52,15 @@ pub struct StatusGate {
     pub disable: Option<Vec<StatusMatch>>,
     pub unknown: bool,
 }
+/// A standard sensor reading shown on the card caption even though the
+/// vendor's official card layout does not include it (e.g. an air conditioner's
+/// ambient temperature, a water purifier's outlet temperature).
+#[derive(Clone, Debug)]
+pub(super) struct ExtraReading {
+    pub property: Property,
+    pub(super) label: &'static str,
+    pub(super) unit: &'static str,
+}
 pub(super) struct DisplayPlan {
     pub shortcut: Option<CardPlan>,
     pub(super) device: Device,
@@ -60,7 +69,65 @@ pub(super) struct DisplayPlan {
     switch_states: Vec<Property>,
     /// Live electric power (watts) for outlet tiles, already de-scaled.
     meter: Option<(Property, f64)>,
+    /// Ambient/humidity/water-temperature readings appended to the caption.
+    extras: Vec<ExtraReading>,
     language: Value,
+}
+
+/// Pick the single readable property matching `name` inside a named service.
+fn property_in(panel: &DevicePanel, service: &str, name: &str) -> Option<Property> {
+    panel
+        .services
+        .iter()
+        .find(|s| s.name == service)
+        .and_then(|s| {
+            s.properties.iter().find(|p| {
+                p.name == name
+                    && p.access.iter().any(|a| a == "read")
+                    && p.unsupported_reason.is_none()
+                    && matches!(p.format.as_str(), "float" | "double" | "uint8" | "uint16" | "uint32" | "int8" | "int16" | "int32")
+            })
+        })
+        .cloned()
+}
+
+/// Readings worth showing on the card caption, beyond the official layout.
+/// Only standard MIoT property names/units are accepted so we never surface a
+/// same-named setting (e.g. `target-temperature`) as an ambient reading.
+pub(super) fn extra_readings(panel: &DevicePanel) -> Vec<ExtraReading> {
+    let category = panel
+        .spec_type
+        .as_deref()
+        .and_then(urn_name)
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if matches!(
+        category,
+        "air-conditioner" | "fan" | "ceiling-fan" | "ventilator" | "fresh-air"
+    ) {
+        if let Some(p) = property_in(panel, "environment", "temperature")
+            .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")))
+        {
+            out.push(ExtraReading { property: p, label: "温度", unit: "℃" });
+        }
+        // Some AC models expose indoor humidity on the `enhance` service rather
+        // than `environment`; accept both, preferring a true environment sensor.
+        let humidity = property_in(panel, "environment", "relative-humidity")
+            .or_else(|| property_in(panel, "environment", "humidity"))
+            .or_else(|| property_in(panel, "enhance", "indoor-humidity-est"))
+            .filter(|p| matches!(p.unit.as_deref(), Some("percentage") | Some("percent")));
+        if let Some(p) = humidity {
+            out.push(ExtraReading { property: p, label: "湿度", unit: "%" });
+        }
+    } else if matches!(category, "water-purifier" | "water-dispenser") {
+        if let Some(p) = property_in(panel, "water-purifier", "temperature")
+            .or_else(|| property_in(panel, "water-dispenser", "temperature"))
+            .filter(|p| matches!(p.unit.as_deref(), None | Some("celsius") | Some("℃") | Some("°c")))
+        {
+            out.push(ExtraReading { property: p, label: "水温", unit: "℃" });
+        }
+    }
+    out
 }
 struct TextItem {
     item: Value,
@@ -86,6 +153,7 @@ pub(super) async fn compile(
         items: vec![],
         switch_states: vec![],
         meter: None,
+        extras: vec![],
         language: Value::Null,
     };
     if battery_only_cleaner(&device.model, device.spec_type.as_deref()) {
@@ -127,6 +195,7 @@ pub(super) async fn compile(
         result.items=compile_items(config,device,&panel);
         return Ok(result);
     }
+    result.extras = extra_readings(&panel);
     if group_capable { result.group = super::switch_group::GroupPlan::new(device, panel.clone()); }
     result.switch_states = panel
         .services
@@ -267,6 +336,7 @@ pub(super) async fn read(cloud: &Cloud, home:&str, plans: &[std::sync::Arc<Displ
             queue(key(&plan.device, &card.primary));
             for dependency in &card.dependencies { queue(key(&plan.device, &dependency.property)); }
         }
+        for extra in &plan.extras { queue(key(&plan.device, &extra.property)); }
     }
     let mut controls = Values::new();
     if !params.is_empty() { collect_rows(&mut controls, &seen, Ok(cloud.read_observed(home,params.clone()).await?))?; }
@@ -312,10 +382,20 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
     }
     let fields = describe_fields(plan, readings);
     let power = meter_text(plan, readings);
+    let extra = plan
+        .extras
+        .iter()
+        .filter_map(|item| extra_text(item, plan, readings))
+        .collect::<Vec<_>>()
+        .join(" ");
     if let Some(mut text) = switch_state_text(plan, readings) {
         if let Some(power) = power {
             text.push(' ');
             text.push_str(&power);
+        }
+        if !extra.is_empty() {
+            if !text.is_empty() { text.push(' '); }
+            text.push_str(&extra);
         }
         return Some(HomeCardStatus {
             did: plan.device.did.clone(),
@@ -341,6 +421,10 @@ pub(super) fn describe(plan: &DisplayPlan, readings: &Readings) -> Option<HomeCa
             text.push(' ');
         }
         text.push_str(&power);
+    }
+    if !extra.is_empty() {
+        if !text.is_empty() { text.push(' '); }
+        text.push_str(&extra);
     }
     (!text.is_empty() || !fields.is_empty()).then(|| HomeCardStatus {
         did: plan.device.did.clone(),
@@ -381,6 +465,24 @@ fn meter_text(plan: &DisplayPlan, readings: &Readings) -> Option<String> {
     Some(format!("{number}W"))
 }
 
+/// Format one extra reading as e.g. `温度 25.5℃`. Values are live-only so a
+/// stale cached reading never masquerades as the current ambient condition.
+fn extra_text(extra: &ExtraReading, plan: &DisplayPlan, readings: &Readings) -> Option<String> {
+    let address = key(&plan.device, &extra.property);
+    if !readings.live.contains(&address) {
+        return None;
+    }
+    let value = readings.statuses.get(&address)?.as_f64()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let number = if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    };
+    Some(format!("{} {}{}", extra.label, number, extra.unit))
+}
 
 pub(super) fn field_id(p: &Property) -> String {
     format!("{}:{}", p.siid, p.piid)
@@ -530,6 +632,7 @@ fn describe_fields(plan: &DisplayPlan, readings: &Readings) -> Vec<StatusField> 
     }
     if !fields.is_empty() {
         meter_field(plan, readings, &mut fields, &mut seen);
+        extra_fields(plan, readings, &mut fields, &mut seen);
         return fields;
     }
     for item in &plan.items {
@@ -571,7 +674,38 @@ fn describe_fields(plan: &DisplayPlan, readings: &Readings) -> Vec<StatusField> 
         }
     }
     meter_field(plan, readings, &mut fields, &mut seen);
+    extra_fields(plan, readings, &mut fields, &mut seen);
     fields
+}
+/// Expose the extra readings as visible fields so the dashboard can aggregate
+/// them (e.g. whole-home average temperature) and captions stay in sync.
+fn extra_fields(
+    plan: &DisplayPlan,
+    readings: &Readings,
+    fields: &mut Vec<StatusField>,
+    seen: &mut HashSet<String>,
+) {
+    for extra in &plan.extras {
+        let address = key(&plan.device, &extra.property);
+        if !seen.insert(field_id(&extra.property)) {
+            continue;
+        }
+        fields.push(StatusField {
+            id: field_id(&extra.property),
+            value: readings.statuses.get(&address).cloned(),
+            text: extra_text(extra, plan, readings).unwrap_or_default(),
+            writable: false,
+            visible: true,
+            live: readings.live.contains(&address),
+            format: {
+                let mut f = base_format(&extra.property, "number", extra.label.into());
+                f.unit = extra.unit.into();
+                f.precision = Some(1);
+                f
+            },
+            gates: vec![],
+        });
+    }
 }
 fn meter_field(
     plan: &DisplayPlan,
@@ -803,6 +937,7 @@ mod tests {
             items: compile_items(&config(), &device, &panel),
             shortcut: compile_panel(&config(), &device, &panel).unwrap(),
             meter: None,
+            extras: extra_readings(&panel),
             device,
             language,
         }
@@ -1286,5 +1421,89 @@ mod tests {
             examined += 1;
         }
         assert_eq!(examined, 74);
+    }
+
+    /// Build a panel from a minimal published-spec shape so extra-reading
+    /// extraction is tested against the same names parse_panel produces.
+    fn spec_panel(category: &str, services: Value) -> DevicePanel {
+        let device: Device = serde_json::from_value(json!({
+            "did":"fixture", "model":"fixture.model",
+            "specType":format!("urn:miot-spec-v2:device:{category}:00000000:fixture:1"),
+            "name":"fixture", "online":true, "roomId":"r", "roomName":"r"
+        })).unwrap();
+        crate::spec::parse_panel(&device, &json!({
+            "type": device.spec_type,
+            "services": services
+        })).unwrap()
+    }
+    fn prop(iid: u32, name: &str, unit: &str) -> Value {
+        json!({"iid":iid,"type":format!("urn:miot-spec-v2:property:{name}:00000000:fixture:1"),
+               "description":name,"format":"float","unit":unit,"access":["read","notify"]})
+    }
+    #[test]
+    fn extra_readings_pick_ambient_temperature_not_target() {
+        let panel = spec_panel("air-conditioner", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:air-conditioner:00000000:fixture:1",
+             "description":"AC","properties":[
+                prop(4,"target-temperature","celsius"),
+                prop(14,"target-humidity","percentage")
+             ]},
+            {"iid":4,"type":"urn:miot-spec-v2:service:environment:00000000:fixture:1",
+             "description":"Environment","properties":[prop(7,"temperature","celsius")]}
+        ]));
+        let extras = extra_readings(&panel);
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].property.name, "temperature");
+        assert_eq!(extras[0].property.siid, 4);
+        assert_eq!(extras[0].property.piid, 7);
+        assert_eq!(extras[0].label, "温度");
+    }
+    #[test]
+    fn extra_readings_include_indoor_humidity_from_enhance() {
+        let panel = spec_panel("air-conditioner", json!([
+            {"iid":4,"type":"urn:miot-spec-v2:service:environment:00000000:fixture:1",
+             "description":"Environment","properties":[prop(7,"temperature","celsius")]},
+            {"iid":10,"type":"urn:miot-spec-v2:service:enhance:00000000:fixture:1",
+             "description":"Enhance","properties":[prop(35,"indoor-humidity-est","percentage")]}
+        ]));
+        let extras = extra_readings(&panel);
+        assert_eq!(extras.len(), 2);
+        assert_eq!(extras[1].property.name, "indoor-humidity-est");
+        assert_eq!(extras[1].label, "湿度");
+    }
+    #[test]
+    fn extra_readings_pick_water_purifier_temperature() {
+        let panel = spec_panel("water-purifier", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:water-purifier:00000000:fixture:1",
+             "description":"Purifier","properties":[prop(3,"temperature","celsius")]},
+            {"iid":8,"type":"urn:miot-spec-v2:service:water-use-details:00000000:fixture:1",
+             "description":"Usage","properties":[prop(2,"pure-water-output","none")]}
+        ]));
+        let extras = extra_readings(&panel);
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].property.siid, 2);
+        assert_eq!(extras[0].property.piid, 3);
+        assert_eq!(extras[0].label, "水温");
+    }
+    #[test]
+    fn extra_readings_render_on_caption_and_fields() {
+        let panel = spec_panel("air-conditioner", json!([
+            {"iid":2,"type":"urn:miot-spec-v2:service:air-conditioner:00000000:fixture:1",
+             "description":"AC","properties":[prop(4,"target-temperature","celsius")]},
+            {"iid":4,"type":"urn:miot-spec-v2:service:environment:00000000:fixture:1",
+             "description":"Environment","properties":[prop(7,"temperature","celsius")]},
+            {"iid":10,"type":"urn:miot-spec-v2:service:enhance:00000000:fixture:1",
+             "description":"Enhance","properties":[prop(35,"indoor-humidity-est","percentage")]}
+        ]));
+        let mut p = plan(panel.clone(), Value::Null);
+        p.items = vec![]; // no official layout item, like an AC without a text card
+        p.shortcut = None;
+        let readings = readings(&p, &[(4, 7, json!(25.5)), (10, 35, json!(55))]);
+        let status = describe(&p, &readings).expect("extras must produce a status");
+        assert_eq!(status.text, "温度 25.5℃ 湿度 55%");
+        let temp = status.fields.iter().find(|f| f.id == "4:7").unwrap();
+        assert_eq!(temp.text, "温度 25.5℃");
+        assert!(temp.visible);
+        assert!(temp.live);
     }
 }

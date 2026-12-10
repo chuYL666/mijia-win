@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>摄像头滚轮缩放预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101418;color:#e8edf2;font-family:system-ui,"Microsoft YaHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:22px 24px 40px}
+h1{font-size:20px;font-weight:600;margin:0 0 6px}p.sub{margin:0 0 22px;color:#9aa4b0;font-size:13px;line-height:20px}
+.panel{background:#1a2029;border:1px solid #2a3340;border-radius:12px;padding:16px;margin-bottom:20px}
+.panel h2{font-size:14px;font-weight:600;margin:0 0 4px;color:#cdd6e0}.panel .hint{font-size:12px;color:#8792a0;margin:0 0 14px}
+.stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;isolation:isolate}
+.stage video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain}
+.live-actions{position:absolute;inset:auto 0 0;display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;pointer-events:none}
+.live-actions span{background:#0009;border-radius:6px;padding:5px 10px;font-size:12px}
+.badge{position:absolute;left:12px;top:12px;background:#0009;border-radius:6px;padding:5px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+.cell{aspect-ratio:auto;height:100%}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;height:520px}
+.grid2 .stage{border-radius:6px}
+.tag{display:inline-block;font-size:11px;color:#0a1016;background:#50c0df;border-radius:4px;padding:2px 7px;margin-left:8px}
+.note{font-size:12px;color:#6fd0e8;line-height:19px;margin-top:10px}
+.cursor{position:absolute;width:22px;height:22px;border:2px solid #ff5b6e;border-radius:50%;pointer-events:none;z-index:9;box-shadow:0 0 0 2px #0008}
+.cursor:after{content:'';position:absolute;left:50%;top:50%;width:3px;height:3px;background:#ff5b6e;border-radius:50%;transform:translate(-50%,-50%)}
+</style></head>
+<body><div class="wrap">
+<h1>摄像头画面：滚轮缩放 + 拖动查看细节</h1>
+<p class="sub">滚轮以鼠标指针为中心放大/缩小（1×–5×），放大后按住拖动平移；常规窗口与全屏都生效。下面用带刻度的模拟监控画面演示真实效果。</p>
+
+<div class="panel">
+  <h2>单设备摄像头详情页<span class="tag">主画面</span></h2>
+  <p class="hint">在指针位置（红圈）滚轮放大到约 2.2×，再拖动后的画面 —— 门牌号与刻度细节清晰可见。</p>
+  <div class="stage" id="detail"><div class="badge" id="detail-badge">一楼入户 · 1.0×</div>
+    <div class="live-actions"><span>全屏</span><span>画质</span><span>对讲</span></div>
+  </div>
+  <div class="note" id="detail-note">指针锚点保持在画面同一位置；缩回 1× 自动归位。</div>
+</div>
+
+<div class="panel">
+  <h2>九宫格监控窗口<span class="tag">单格 / 整墙</span></h2>
+  <p class="hint">监控 tile 复用同一组件：左格常规 1×，右格在指针处放大到约 2.8× 并拖动查看远处细节。</p>
+  <div class="grid2">
+    <div class="stage cell" id="wall1"><div class="badge" id="wall1-badge">客厅 · 1.0×</div></div>
+    <div class="stage cell" id="wall2"><div class="badge" id="wall2-badge">院子 · 2.8×</div></div>
+  </div>
+</div>
+
+</div>
+<script type="module" src="./camera-zoom-fixture.ts"></script></body></html>
