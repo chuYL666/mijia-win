@@ -77,6 +77,8 @@ pub mod spec;
 pub mod state;
 pub mod switch_mode;
 pub mod timers;
+#[cfg(target_os = "android")]
+mod secret_store;
 mod ui_resource_cache;
 pub mod ui_resources;
 pub mod vacuum;
@@ -1620,5 +1622,12 @@ mod desktop {
             .expect("运行客户端失败");
     }
 }
-#[cfg(feature = "desktop")]
+#[cfg(all(feature = "desktop", not(mobile)))]
 pub use desktop::run;
+
+// 安卓入口：只注册移动端用得到的命令，业务逻辑复用上面的 portable 模块。
+#[cfg(all(feature = "mobile", mobile))]
+mod mobile;
+#[cfg(all(feature = "mobile", mobile))]
+pub use mobile::run;
+

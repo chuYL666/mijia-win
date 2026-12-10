@@ -8,7 +8,8 @@ license = "MIT"
 
 [lib]
 name = "mijia_desktop"
-crate-type = ["rlib"]
+# cdylib 是安卓/iOS 需要的产物形态，rlib 供桌面与测试使用。
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "mijia-desktop"
@@ -22,19 +23,22 @@ required-features = ["media-probe"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:embed-resource", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:semver", "dep:minisign-verify", "dep:zip", "dep:tauri-plugin-wallpaper", "dep:webview2-com"]
+desktop = ["dep:embed-resource", "dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-autostart", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-updater", "dep:semver", "dep:minisign-verify", "dep:zip", "dep:tauri-plugin-wallpaper", "dep:webview2-com"]
+# 移动端（安卓）：只带必要插件，业务模块复用同一份 portable 核心。
+mobile = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:futures-util"]
 ui-inspect = ["desktop"]
 media-probe = ["ui-inspect", "tauri/custom-protocol"]
 
 [build-dependencies]
 embed-resource = { version = "=3.0.12", optional = true }
-tauri-build = { version = "2.7.4", optional = true, features = [] }
+tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
+futures-util = { version = "0.3", optional = true }
 tauri = { version = "2.12.5", optional = true, features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "cookies"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "cookies", "stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
 base64 = "0.22"
 sha1 = "0.10"
@@ -67,6 +71,10 @@ aes = "0.8.4"
 cbc = { version = "0.1.2", features = ["alloc"] }
 md-5 = "0.10"
 chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", features = ["apple-native"] }

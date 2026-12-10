@@ -16,4 +16,9 @@ fn main() {
         println!("cargo:rerun-if-env-changed=MIJIA_SKIP_EMBED");
         println!("cargo:rerun-if-env-changed=MIJIA_SKIP_TAURI_BUILD");
     }
+    #[cfg(not(feature = "desktop"))]
+    {
+        // 移动端只需要 tauri-build 生成权限与配置代码，不加载 Windows 资源。
+        tauri_build::build();
+    }
 }

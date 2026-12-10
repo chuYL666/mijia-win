@@ -540,6 +540,28 @@ impl Registry {
             .cloned()
             .ok_or_else(AppError::stale)
     }
+    /// 单路摄像头操作（清晰度、云台、回放、对讲、麦克风）。
+    /// 移动端沿用这个入口，与桌面详情页共用同一条会话命令通道。
+    pub async fn command(
+        &self,
+        home: &str,
+        generation: u64,
+        id: &str,
+        did: &str,
+        operation: camera::media_control::Operation,
+    ) -> Result<camera::media_control::Reply> {
+        let group = self.group(home, generation, id)?;
+        let (stream, session) = {
+            let mut entries = group.entries.lock().map_err(|_| AppError::stale())?;
+            let entry = entries.get_mut(did).ok_or_else(AppError::stale)?;
+            let session = entry.session.clone().ok_or_else(AppError::stale)?;
+            (entry.stream.clone(), session)
+        };
+        stream
+            .command(home, generation, did, &session, operation, None)
+            .await
+    }
+
     pub fn read(
         &self,
         home: &str,
