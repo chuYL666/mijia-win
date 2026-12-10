@@ -21,6 +21,8 @@ import {deviceUnavailableContent,deviceUnavailablePage} from './ui/device-unavai
 import * as sharedDeviceViews from './ui/device-presenters';
 import {monitorEligible} from './monitor';
 import {MonitorCatalogController} from './monitor-catalog';
+import {HouseholdDevicesController,sharedMembers} from './household-devices';
+import {sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {showUpdateAvailable} from './ui/app-update-available';
@@ -554,6 +556,8 @@ export class App {
   private monitorSettingsReturn?:typeof this.settingsView;
   private monitorRunning=false;private monitorStartEpoch=0;
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
+  /** 账号级设备目录：别人共享给我的家庭里的设备，并到首页一起显示。 */
+  private households=new HouseholdDevicesController(()=>{if(!this.settingsOpen&&!this.accountOpen)this.render();});
   private monitorMinimized=false;
   private monitorOpening=false;
   private monitorCardSignature='';
@@ -1019,6 +1023,8 @@ export class App {
       if (snapshot.homeId !== homeId) throw new Error('家庭返回数据不匹配，请重新选择家庭。');
       if(this.pendingHomeChoice?.session===session&&this.pendingHomeChoice.homeId===homeId){rememberHome(session,homeId);this.pendingHomeChoice=undefined;}
       this.snapshot = snapshot;
+      this.households.setAccount(`${this.session?.userId??''}:${this.session?.region??''}`);
+      void this.households.load();
       this.dashboardPoints = loadPoints(snapshot.homeId);
       this.dashboardEnergy = undefined;
       this.dashboardWater = undefined;
@@ -1305,6 +1311,11 @@ export class App {
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
+      // 别人共享给我的家庭里的设备并在这里，先只读展示；全屋视图才出，避免房间视图重复。
+      if(this.roomId==='*'){
+        const shared=this.sharedDeviceEntries();
+        if(shared.length)content.append(sharedDevicesSection(shared));
+      }
     }
     main.append(content);
     return main;
@@ -1522,6 +1533,12 @@ export class App {
       });pin.setAttribute('role','menuitem');pin.disabled=!pinned&&this.widgetSupport.enabledDisplays===0;menu.append(pin);
     }return menu;
   }
+  /** 共享家庭里的设备；已经出现在当前家庭设备列表里的（同一 did）不重复显示。 */
+  private sharedDeviceEntries(): SharedDeviceEntry[] {
+    const local=new Set((this.snapshot?.devices??[]).map(device=>device.did));
+    return sharedMembers(this.households.data??[]).filter(({device})=>!local.has(device.did));
+  }
+
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
@@ -3337,6 +3354,7 @@ export class App {
       if (this.loginTimer) clearTimeout(this.loginTimer);
       if (this.homeRefreshTimer) clearTimeout(this.homeRefreshTimer);
       this.session = undefined;this.accountProfile=undefined;this.profileError=false;this.homes = []; this.selectedHomeId = ''; this.snapshot = undefined;
+      this.households.setAccount(null);
       this.clearPanel(); this.resetLocalView(); this.homeError = undefined; this.sessionNotice = undefined; this.loginError = undefined; this.loginState = 'idle'; this.homeBusy = false;
     } catch (error) { this.homeError = normalizeError(error); }
     this.logoutBusy = false; this.render();
