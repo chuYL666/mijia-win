@@ -41,3 +41,6 @@ app-settings-v1.json
 dist-mobile/
 keystore/
 src-tauri/tauri.desktop.conf.json
+
+# Kotlin 构建缓存
+src-tauri/gen/android/.kotlin/

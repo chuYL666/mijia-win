@@ -8,6 +8,7 @@ import { encodePcma } from '../src/camera-pcma';
 import { CameraMicrophoneFrames } from '../src/camera-microphone-frames';
 import { MicrophoneConditioning } from '../src/microphone-conditioning';
 import { isAir, isLight, isPlug, isCurtain, overviewCounts } from '../src/device-categories';
+import { deviceChoiceLabel, devicePropertyLabel, deviceServiceLabel, deviceUnit } from '../src/device-labels';
 
 const POLL_INTERVAL = 120;
 const MAX_TILES = 9;
@@ -2080,7 +2081,12 @@ async function loadHome(homeId) {
     return;
   }
   wall.prepare(chosen);
-  el('grid').style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+  // 监控墙按 2 列铺满视口：行数由路数决定，每行等高、不滚动，格子之间不留缝。
+  const columns = 2;
+  const rows = Math.max(1, Math.ceil(chosen.length / columns));
+  const grid = el('grid');
+  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
   for (const device of chosen) {
     wall.ensureTile(device.did, 0);
   }
@@ -2273,20 +2279,54 @@ function panelStatus(message) {
   }
 }
 
+function isChinese(text) {
+  return /[\u3400-\u9fff]/.test(text || '');
+}
+
+/// 只读信息一律折叠起来：面板首屏只放能下发的控件，避免刷一屏协议字段。
+const READONLY_SERVICES = new Set(['device-information']);
+
+function propertyLabel(property) {
+  return devicePropertyLabel(property);
+}
+
+function choiceLabel(option) {
+  return deviceChoiceLabel(String(option.description ?? option.value), undefined);
+}
+
 function formatValue(property) {
   if (property.value === null || property.value === undefined) return '—';
   if (typeof property.value === 'boolean') return property.value ? '开' : '关';
-  return String(property.value);
+  const unit = deviceUnit(property.unit);
+  if (property.value_list && property.value_list.length) {
+    const hit = property.value_list.find((option) => String(option.value) === String(property.value));
+    if (hit) return choiceLabel(hit);
+  }
+  return `${property.value}${unit ? ` ${unit}` : ''}`;
 }
 
-function renderProperty(device, property) {
-  const access = property.access || [];
-  const writable = access.includes('write');
+function readonlyRow(property) {
   const row = document.createElement('div');
   row.className = 'ctl-row';
   const label = document.createElement('span');
   label.className = 'ctl-label';
-  label.textContent = property.description || property.name || `属性 ${property.piid}`;
+  label.textContent = propertyLabel(property);
+  const value = document.createElement('span');
+  value.className = 'ctl-value ctl-readonly';
+  value.textContent = formatValue(property);
+  row.append(label, value);
+  return row;
+}
+
+function renderProperty(device, property) {
+  const writable = (property.access || []).includes('write');
+  if (!writable) return readonlyRow(property);
+
+  const row = document.createElement('div');
+  row.className = 'ctl-row';
+  const label = document.createElement('span');
+  label.className = 'ctl-label';
+  label.textContent = propertyLabel(property);
 
   const invokeSet = (value) => invoke('mobile_set_property', {
     homeId: currentHomeId,
@@ -2298,15 +2338,18 @@ function renderProperty(device, property) {
 
   if (property.format === 'bool') {
     const on = property.value === true;
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'ctl-switch' + (on ? ' is-on' : '');
+    const toggle = document.createElement('span');
+    toggle.className = 'ctl-switch' + (on ? ' is-on' : '') + (device.online ? '' : ' is-locked');
     toggle.setAttribute('role', 'switch');
     toggle.setAttribute('aria-checked', String(on));
-    if (!writable) toggle.disabled = true;
+    toggle.tabIndex = 0;
+    const knob = document.createElement('span');
+    knob.className = 'knob';
+    toggle.append(knob);
     toggle.addEventListener('click', async () => {
+      if (toggle.classList.contains('is-busy')) return;
       const next = !on;
-      toggle.disabled = true;
+      toggle.classList.add('is-busy');
       try {
         await invokeSet(next);
         property.value = next;
@@ -2315,7 +2358,7 @@ function renderProperty(device, property) {
       } catch (error) {
         panelStatus(`操作失败：${error?.message || error}`);
       } finally {
-        toggle.disabled = !writable;
+        toggle.classList.remove('is-busy');
       }
     });
     row.append(label, toggle);
@@ -2325,13 +2368,12 @@ function renderProperty(device, property) {
   if (property.value_list && property.value_list.length) {
     const seg = document.createElement('div');
     seg.className = 'ctl-seg';
-    const current = property.value;
     for (const opt of property.value_list) {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'ctl-seg-item' + (String(opt.value) === String(current) ? ' is-on' : '');
-      item.textContent = opt.description || String(opt.value);
-      if (!writable) item.disabled = true;
+      item.className = 'ctl-seg-item' + (String(opt.value) === String(property.value) ? ' is-on' : '');
+      item.textContent = choiceLabel(opt);
+      item.disabled = !device.online;
       item.addEventListener('click', async () => {
         try {
           await invokeSet(opt.value);
@@ -2352,12 +2394,13 @@ function renderProperty(device, property) {
     const [min, max, step] = property.value_range;
     const slider = document.createElement('input');
     slider.type = 'range';
+    slider.className = 'ctl-slider';
     slider.min = min;
     slider.max = max;
     if (step) slider.step = step;
     const current = Number(property.value);
     slider.value = Number.isFinite(current) ? current : min;
-    if (!writable) slider.disabled = true;
+    slider.disabled = !device.online;
     const value = document.createElement('span');
     value.className = 'ctl-value';
     value.textContent = formatValue(property);
@@ -2371,27 +2414,36 @@ function renderProperty(device, property) {
       } catch (error) {
         panelStatus(`操作失败：${error?.message || error}`);
       } finally {
-        slider.disabled = !writable;
+        slider.disabled = !device.online;
       }
     });
     row.append(label, slider, value);
     return row;
   }
 
-  const value = document.createElement('span');
-  value.className = 'ctl-value';
-  value.textContent = formatValue(property);
-  row.append(label, value);
-  return row;
+  // 可写但没有值域/枚举（如颜色 RGB）：按只读展示，避免误下发非法值。
+  return readonlyRow(property);
 }
 
 function renderPanel(panel) {
   const body = el('panel-body');
   body.replaceChildren();
+  const readonly = [];
+
   for (const service of panel.services || []) {
+    if (READONLY_SERVICES.has(service.name)) {
+      for (const property of service.properties || []) {
+        if (!property.unsupported_reason) readonly.push(property);
+      }
+      continue;
+    }
     const controls = [];
     for (const property of service.properties || []) {
       if (property.unsupported_reason) continue;
+      if (!(property.access || []).includes('write')) {
+        readonly.push(property);
+        continue;
+      }
       controls.push(renderProperty(panelDevice, property));
     }
     for (const action of service.actions || []) {
@@ -2399,7 +2451,8 @@ function renderPanel(panel) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ctl-action';
-      btn.textContent = action.description || action.name;
+      btn.textContent = isChinese(action.description) ? action.description : (action.description || action.name);
+      btn.disabled = !panelDevice?.online;
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         try {
@@ -2413,7 +2466,7 @@ function renderPanel(panel) {
         } catch (error) {
           panelStatus(`动作失败：${error?.message || error}`);
         } finally {
-          btn.disabled = false;
+          btn.disabled = !panelDevice?.online;
         }
       });
       controls.push(btn);
@@ -2423,10 +2476,20 @@ function renderPanel(panel) {
     serviceNode.className = 'ctl-service';
     const title = document.createElement('p');
     title.className = 'ctl-service-title';
-    title.textContent = service.description || service.name || '';
+    title.textContent = deviceServiceLabel(service);
     serviceNode.append(title, ...controls);
     body.append(serviceNode);
   }
+
+  if (readonly.length) {
+    const more = document.createElement('details');
+    more.className = 'ctl-more';
+    const summary = document.createElement('summary');
+    summary.textContent = `只读信息（${readonly.length} 项）`;
+    more.append(summary, ...readonly.map(readonlyRow));
+    body.append(more);
+  }
+
   if (!body.children.length) {
     const empty = document.createElement('p');
     empty.className = 'sheet-empty';

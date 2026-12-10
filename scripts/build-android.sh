@@ -49,7 +49,7 @@ export TAURI_CONFIG='{"identifier":"io.mijiadesktop.monitor","build":{"frontendD
 
 echo "== 3/3 Gradle 打包 arm64 release =="
 cd src-tauri/gen/android
-./gradlew :app:assembleArm64Release --no-daemon -Dorg.gradle.jvmargs=-Xmx1024m
+./gradlew :app:assembleArm64Release --no-daemon -Dorg.gradle.jvmargs=-Xmx768m
 
 APK="app/build/outputs/apk/arm64/release/app-arm64-release.apk"
 echo
