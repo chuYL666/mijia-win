@@ -33,3 +33,4 @@
 }
 .shared-device[data-online="false"] .shared-device-name { color:var(--text-secondary,#8c959c); }
 .shared-device[data-online="false"] .shared-device-state { color:var(--text-secondary,#8c959c); }
+.shared-devices-retry { align-self:flex-start; }

@@ -427,11 +427,9 @@ interface DeviceSheetOptions{
  onStatusChange?:(show:DashboardStatusFilter)=>void;
  states?:Record<string,{on:boolean|null;pending?:boolean}>;
  onToggle?:(did:string,on:boolean)=>void;
- /** 清单一律只放「正在工作」的设备（在线且开着），这里只用来措辞。 */
- workingOnly?:boolean;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
- const {onOpen,filter=false,status,onStatusChange,states,onToggle,workingOnly=false}=options;
+ const {onOpen,filter=false,status,onStatusChange,states,onToggle}=options;
  closeDeviceSheet();
  const overlay=element('div','dashboard-sheet');
  const panel=element('section','dashboard-sheet-panel');
@@ -443,21 +441,23 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   element('h3','dashboard-sheet-title',title),
   count));
  const list=element('div','dashboard-sheet-list');
- // 只看工作中设备的清单里，「在线/正在工作」是默认前提，再写一遍就是废话；
- // 只有在弹层里刚被关掉的那台才补一句「已关闭」，让人知道点了什么。
+ // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
  const metaText=(device:Device,on:boolean|null):string=>{
   const parts=[device.roomName];
-  if(workingOnly){if(on===false)parts.push('已关闭');}
-  else{
-   parts.push(device.online?'在线':'离线');
-   if(on!==null)parts.push(on?'正在工作':'已关闭');
-  }
+  parts.push(device.online?'在线':'离线');
+  if(device.online&&on!==null)parts.push(on?'正在工作':'已关闭');
   return parts.filter(Boolean).join(' · ');
+ };
+ // 工作中 → 在线（关着）→ 离线，三级降序。
+ const rankOf=(device:Device):number=>{
+  if(!device.online)return 2;
+  return states?.[device.did]?.on===true?0:1;
  };
  const rowFor=(device:Device)=>{
   const state=states?.[device.did],on=state?.on??null;
   const row=element('div','dashboard-sheet-row');
   row.dataset.online=device.online?'true':'false';
+  row.dataset.rank=['working','idle','offline'][rankOf(device)];
   row.append(element('span','dashboard-sheet-dot'));
   // 名字区域单独做成按钮：点名字进设备页，右边的开关只管开关，互不干扰。
   const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
@@ -493,7 +493,7 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
     onToggle(device.did,next);
    });
    row.append(toggle);
-  }else if(!workingOnly)row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+  }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
   return row;
  };
  if(filter){
@@ -535,9 +535,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   else panel.append(list);
   renderList();
  }else{
-  // 灯光/空调/插座清单：只列正在工作的设备，在线优先（离线理论上不会出现在这里）。
-  for(const device of [...devices].sort((first,second)=>Number(second.online)-Number(first.online)))list.append(rowFor(device));
-  if(!devices.length)list.append(element('p','dashboard-sheet-empty',workingOnly?'现在没有正在工作的设备。':'这个分类下暂时没有设备。'));
+  // 灯光 / 空调 / 插座清单：列出该品类下的全部设备，工作中在前、只是在线其次、离线最后。
+  for(const device of [...devices].sort((first,second)=>rankOf(first)-rankOf(second)))list.append(rowFor(device));
+  if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
   panel.append(list);
  }
  overlay.append(panel);
@@ -662,24 +662,27 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  }
  section.append(head);
  const counts=overviewCounts(model.devices,model.monitors.length);
- // 灯光/空调/插座只算「正在工作」的设备：在线开着才算，在线但关着不算。
+ // 概览数字只报「正在工作」的台数；点开清单时列该品类下的全部设备，
+ // 并按「工作中 → 在线（关着）→ 离线」降序排。
  const working=(device:Device)=>device.online&&model.deviceStates?.[device.did]?.on===true;
- const lights=model.devices.filter(isLight).filter(working);
- const airs=model.devices.filter(isAir).filter(working);
- const plugs=model.devices.filter(isPlug).filter(working);
+ const allLights=model.devices.filter(isLight);
+ const allAirs=model.devices.filter(isAir);
+ const allPlugs=model.devices.filter(isPlug);
+ const lights=allLights.filter(working);
+ const airs=allAirs.filter(working);
+ const plugs=allPlugs.filter(working);
  // 摄像头没有开关，在线就等于在工作，所以监控只数在线的。
  const monitorsOn=model.monitors.filter(device=>device.online);
  const overview=element('div','dashboard-overview');
  // 有设备时整块可点，展开清单；一台都没有就只是数字。
- // working：清单只放「正在工作」的设备（在线且开着），措辞跟着变，别让提示像是在列全部设备。
- type ChipKind='filter'|'working';
+ type ChipKind='filter'|'category';
  const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
   if(devices.length){
-   const heading=kind==='working'?`工作中的${label}`:label;
-   const tipText=kind==='working'?`查看工作中的${label}列表`:`查看${label}列表`;
+   const heading=label;
+   const tipText=`查看${label}列表`;
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
    node.setAttribute('aria-label',`${label} ${value}${extra}，${tipText}`);
@@ -690,17 +693,17 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice,workingOnly:kind==='working'});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice});
    });
   }
   return node;
  };
  overview.append(
   chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,'filter'),
-  chip('灯光',String(lights.length),'台工作中',lights,'working'),
-  chip('空调',String(airs.length),'台工作中',airs,'working'),
-  chip('插座',String(plugs.length),'台工作中',plugs,'working'),
-  chip('监控',String(monitorsOn.length),'台工作中',monitorsOn,'working'),
+  chip('灯光',String(lights.length),'台工作中',allLights,'category'),
+  chip('空调',String(airs.length),'台工作中',allAirs,'category'),
+  chip('插座',String(plugs.length),'台工作中',allPlugs,'category'),
+  chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category'),
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');

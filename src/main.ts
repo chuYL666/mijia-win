@@ -22,7 +22,7 @@ import * as sharedDeviceViews from './ui/device-presenters';
 import {monitorEligible} from './monitor';
 import {MonitorCatalogController} from './monitor-catalog';
 import {HouseholdDevicesController,sharedMembers} from './household-devices';
-import {sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
+import {sharedDevicesError,sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {showUpdateAvailable} from './ui/app-update-available';
@@ -560,6 +560,8 @@ export class App {
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
   /** 账号级设备目录：别人共享给我的家庭里的设备，并到首页一起显示。 */
   private households=new HouseholdDevicesController(()=>{if(!this.settingsOpen&&!this.accountOpen)this.render();});
+  /** 共享设备目录上一次拉取的时间；每个家庭一次云端往返，自动刷新别太勤。 */
+  private sharedRefreshedAt=0;
   private monitorMinimized=false;
   private monitorOpening=false;
   private monitorCardSignature='';
@@ -1031,6 +1033,7 @@ export class App {
       if(this.pendingHomeChoice?.session===session&&this.pendingHomeChoice.homeId===homeId){rememberHome(session,homeId);this.pendingHomeChoice=undefined;}
       this.snapshot = snapshot;
       this.households.setAccount(`${this.session?.userId??''}:${this.session?.region??''}`);
+      this.sharedRefreshedAt = Date.now();
       void this.households.load();
       this.dashboardPoints = loadPoints(snapshot.homeId);
       this.dashboardEnergy = undefined;
@@ -1182,6 +1185,9 @@ export class App {
       if (epoch !== this.homeEpoch || this.snapshot?.homeId !== homeId || this.snapshot.generation !== generation) return;
       if (snapshot.homeId !== homeId || snapshot.generation !== generation) throw new Error('家庭数据已变化，请重新选择家庭。');
       const previous=this.snapshot;this.snapshot = snapshot; this.homeBusy = false;
+      // 共享设备的在线状态只有账号级目录里才有，跟着首页刷新顺带更新，别太勤。
+      const sharedAt=Date.now();
+      if(!automatic||sharedAt-this.sharedRefreshedAt>300_000){this.sharedRefreshedAt=sharedAt;void this.households.load();}
       if(!automatic||this.preferences.view?.splitSwitches)void this.loadHomeCards();
       void this.scenes.load();if(this.roomId==='@scenes')void this.scenes.loadEnvironment(this.sceneDevices());
       if (this.context && !snapshot.devices.some(device => device.did === this.context?.did)) this.clearPanel();
@@ -1322,6 +1328,7 @@ export class App {
       if(this.roomId==='*'){
         const shared=this.sharedDeviceEntries();
         if(shared.length)content.append(sharedDevicesSection(shared,{onOpen:entry=>void this.openPanel(entry.device,entry.home.id)}));
+        else if(this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
       }
     }
     main.append(content);
@@ -2086,7 +2093,7 @@ export class App {
     this.curtainMotion.detach();
   }
 
-  private closePanel(): void { if(this.purifierView.draft&&!this.purifierCommands.pending){this.purifierView.confirm='leave';this.render(true);return;}const did=this.context?.did;this.clearPanel(); this.render();void this.loadHomeCards();[...this.root.querySelectorAll<HTMLElement>('.device-card')].find(card=>card.dataset.deviceId===did)?.querySelector<HTMLButtonElement>('.device-card-open')?.focus({preventScroll:true}); }
+  private closePanel(): void { if(this.purifierView.draft&&!this.purifierCommands.pending){this.purifierView.confirm='leave';this.render(true);return;}const did=this.context?.did,foreign=this.context&&this.snapshot&&this.context.homeId!==this.snapshot.homeId;this.clearPanel(); this.render();void this.loadHomeCards();if(foreign)void this.households.load(true);[...this.root.querySelectorAll<HTMLElement>('.device-card')].find(card=>card.dataset.deviceId===did)?.querySelector<HTMLButtonElement>('.device-card-open')?.focus({preventScroll:true}); }
   private backFromWasherRuntime():void{
     this.washerView='home';this.washerRuntimeConfirmation=undefined;
     clearTimeout(this.washerRuntimeExitTimer);this.washerRuntimeExitTimer=undefined;this.render(true);
