@@ -1204,7 +1204,7 @@ async fn mobile_monitor_listen(
 }
 
 #[tauri::command]
-fn mobile_monitor_read(
+async fn mobile_monitor_read(
     state: tauri::State<'_, MobileState>,
     home_id: String,
     generation: u64,
@@ -1460,7 +1460,7 @@ fn mobile_audio_call(enabled: bool) -> Result<()> {
 }
 
 #[tauri::command]
-fn mobile_monitor_retry(
+async fn mobile_monitor_retry(
     state: tauri::State<'_, MobileState>,
     home_id: String,
     generation: u64,

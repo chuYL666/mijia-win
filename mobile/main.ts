@@ -1326,14 +1326,10 @@ class Wall {
   }
 
   layoutTiles() {
+    // 墙模式下格子高度由 grid 行高（1fr 均分）控制，不再写死 16:9，
+    // 否则内联高度会把格子压在上半格，下方露出黑色空带。
     for (const tile of this.tiles.values()) {
-      const root = tile.root;
-      if (root.classList.contains('expanded') || root.classList.contains('theater')) {
-        root.style.height = '';
-        continue;
-      }
-      const width = root.getBoundingClientRect().width;
-      if (width > 0) root.style.height = `${Math.round(width * 0.5625)}px`;
+      tile.root.style.height = '';
     }
     if (nativeHevc) {
       requestAnimationFrame(() => {
