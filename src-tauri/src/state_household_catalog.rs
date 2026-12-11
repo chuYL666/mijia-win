@@ -33,6 +33,8 @@ impl AppState {
         }
         // 存一份到状态里：共享设备要能按 did 找到自己的家庭上下文并直接控制，
         // 光靠前端传 homeId 不够，后端也得知道哪些家庭属于这个账号。
+        // 只留别人共享来的家庭（含单台共享的虚拟家庭），自己家庭的设备已经在
+        // `inner.devices` 里，重复存会让 `shared_switches` 白读几十台设备。
         let homes_for_state = homes.clone();
         let members = household_catalog::members(&homes);
         {
@@ -47,6 +49,7 @@ impl AppState {
                 .collect();
             inner.shared_devices = members
                 .iter()
+                .filter(|(home, _)| home.shared)
                 .map(|(_, device)| device.clone())
                 .collect();
         }
@@ -68,22 +71,42 @@ impl AppState {
         };
         let mut result = Vec::new();
         for device in devices {
-            if device.shared_read_only || !device.online {
+            // 只读设备也把通道和读数带回来：至少能显示「已关闭 / 正在进行」，
+            // 开关本身由前端按 sharedReadOnly 禁用，别让它退化成一行「在线」。
+            if !device.online {
                 continue;
             }
             let Ok(panel) = self.specs.panel(&device).await else {
                 continue;
             };
+            // 开关通道不只在 `switch`/`outlet`：风扇在 `fan`、灯在 `light`、
+            // 空调在 `air-conditioner`，只看前两个会让这些共享设备在看板里没有开关。
+            // 同名 `on` 可能在多个服务里出现，按「谁更像整机电源」排个序。
             let Some(property) = panel
                 .services
                 .iter()
-                .filter(|service| ["switch", "outlet"].contains(&service.name.as_str()))
-                .flat_map(|service| &service.properties)
-                .find(|property| {
-                    property.name == "on"
-                        && property.format == "bool"
-                        && property.access.iter().any(|access| access == "read")
+                .filter_map(|service| {
+                    let rank = match service.name.as_str() {
+                        "switch" => 0,
+                        "outlet" => 1,
+                        "fan" => 2,
+                        "air-conditioner" => 3,
+                        "light" => 4,
+                        "air-purifier" => 5,
+                        _ => 9,
+                    };
+                    service
+                        .properties
+                        .iter()
+                        .find(|property| {
+                            property.name == "on"
+                                && property.format == "bool"
+                                && property.access.iter().any(|access| access == "read")
+                        })
+                        .map(|property| (rank, property))
                 })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, property)| property)
                 .cloned()
             else {
                 continue;

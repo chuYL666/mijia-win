@@ -5,6 +5,12 @@ export interface MonitorCatalog{scope:string;generation:number;allHomes:boolean;
 export function selectedMonitorMembers(view:MonitorCatalog):{home:Home;device:Device}[]{
  const seen=new Set<string>();return view.homes.filter(h=>!h.error).flatMap(h=>h.devices.filter(d=>!h.excludedDeviceIds.includes(d.did)).map(device=>({home:h.home,device}))).filter(({device})=>{if(seen.has(device.did))return false;seen.add(device.did);return true;});
 }
+/** 单家庭跟随模式下，共享摄像头所在的虚拟家庭要一并留在九宫格里。 */
+export function scopeMonitorCatalog(view:MonitorCatalog,homeId:string|null):MonitorCatalog{
+ if(view.allHomes||!homeId)return view;
+ const homes=view.homes.filter(entry=>entry.home.id===homeId||entry.home.shared);
+ return homes.length?{...view,homes}:view;
+}
 export class MonitorCatalogController{
  data?:MonitorCatalog;loading=false;pending=0;error='';private scope:string|null=null;private epoch=0;private version=0;private flight?:Promise<void>;private queue=Promise.resolve();
  constructor(private changed:()=>void,private transport={load:api.monitorCatalog,change:api.changeMonitorSelection}){}

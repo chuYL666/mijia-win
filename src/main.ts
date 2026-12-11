@@ -21,7 +21,7 @@ import {deviceUnavailableContent,deviceUnavailablePage} from './ui/device-unavai
 import * as sharedDeviceViews from './ui/device-presenters';
 import {monitorEligible} from './monitor';
 import {MonitorCatalogController} from './monitor-catalog';
-import {HouseholdDevicesController,sharedMembers} from './household-devices';import {sharedDevicesError,sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
+import {HouseholdDevicesController,sharedMembers,type HouseholdDevices} from './household-devices';import {sharedDevicesError,type SharedDeviceEntry} from './ui/shared-devices';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {showUpdateAvailable} from './ui/app-update-available';
@@ -71,7 +71,7 @@ import './ui/quiet-feedback.css';
 import { api } from './api';
 import { PropertyOperations,type PropertyReply } from './property-operations';
 import {cardActive,cardCaption,cardDisplay,cardReportedIntent} from './home-cards';
-import {appendPoint,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
+import {appendPoint,cardPowerText,collectMetrics,dashboardSection,loadPoints,mergeHistory,type DashboardEnergy,type DashboardPoint,type DashboardWater} from './dashboard';
 import {RouterState,routerPageEligible,routerRateText} from './router';
 import {routerPage} from './ui/router-page';
 import {updateHomeShortcut} from './ui/home-shortcut';
@@ -304,7 +304,8 @@ export class App {
   private async refreshCardPresentations(state:CardPresentationState):Promise<void>{
     if(this.templateCards!==state||this.disposed)return;
     for(const card of state.observed)if(!card.isConnected){state.observer?.unobserve(card);state.observed.delete(card);state.visible.delete(card);}
-    const ids=this.context||this.settingsOpen||this.accountOpen||this.workPaused||!this.root.querySelector('.home-screen .device-grid')?[]:[...new Set([...state.visible].filter(c=>c.isConnected&&c.dataset.cardSize==='large').map(c=>c.dataset.deviceId!))].sort();
+    // 大卡片模板只对自家设备请求：共享设备的卡片状态属于别人的家庭，后端没有它们的模板。
+    const ids=this.context||this.settingsOpen||this.accountOpen||this.workPaused||!this.root.querySelector('.home-screen .device-grid')?[]:[...new Set([...state.visible].filter(c=>c.isConnected&&c.dataset.cardSize==='large'&&!this.sharedEntry(c.dataset.deviceId??'')).map(c=>c.dataset.deviceId!))].sort();
     for(const [did,session]of state.sessions){session.setActive(ids.includes(did)&&!this.arrangement&&!this.drag.active);if(![...state.observed].some(c=>c.dataset.deviceId===did)&&!session.pendingCount){session.dispose();state.sessions.delete(did);}}
     for(const[did,session]of this.switchGroups??[])session.setActive(!this.workPaused&&!this.context&&!this.settingsOpen&&[...state.visible].some(c=>c.isConnected&&c.dataset.deviceId===did));
     this.updateCardPresentationViews();
@@ -559,8 +560,10 @@ export class App {
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
   /** 账号级设备目录：别人共享给我的家庭里的设备，并到首页一起显示。 */
   private households=new HouseholdDevicesController(()=>{if(!this.settingsOpen&&!this.accountOpen)this.render();void this.loadSharedSwitches();});
-  /** 共享设备的开关通道与当前读数：看板要和自己家庭的设备一样显示状态、原地开关。 */
+  /** 共享设备开关通道的读取结果；卡片和看板都用它合成电源开关。 */
   private sharedSwitches:Record<string,{on:boolean|null;siid:number;piid:number;pending?:boolean}>={};
+  /** 共享设备目录的投影缓存：did → 所属家庭，避免每帧重算。 */
+  private sharedCache?:{data:HouseholdDevices[]|undefined;homeId:string|undefined;map:Map<string,SharedDeviceEntry>};
   private sharedSwitchAt=0;
   private sharedSwitchFlight?:Promise<void>;
   /** 共享设备目录上一次拉取的时间；每个家庭一次云端往返，自动刷新别太勤。 */
@@ -1193,7 +1196,8 @@ export class App {
       if(!automatic||sharedAt-this.sharedRefreshedAt>300_000){this.sharedRefreshedAt=sharedAt;void this.households.load();}
       if(!automatic||this.preferences.view?.splitSwitches)void this.loadHomeCards();
       void this.scenes.load();if(this.roomId==='@scenes')void this.scenes.loadEnvironment(this.sceneDevices());
-      if (this.context && !snapshot.devices.some(device => device.did === this.context?.did)) this.clearPanel();
+      // 打开着的是共享设备时，它不在当前家庭的设备表里，别把它当「设备已消失」关掉。
+      if (this.context && !snapshot.devices.some(device => device.did === this.context?.did) && !this.sharedEntry(this.context.did)) this.clearPanel();
       if (!automatic || !this.editing()) {
         if(!automatic||!this.refreshHomeInventory(previous))this.render();
       }
@@ -1327,12 +1331,8 @@ export class App {
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
-      // 别人共享给我的家庭里的设备并在这里，点开就能用它们自己的家庭上下文控制。
-      if(this.roomId==='*'){
-        const shared=this.sharedDeviceEntries();
-        if(shared.length)content.append(sharedDevicesSection(shared,{onOpen:entry=>void this.openPanel(entry.device,entry.home.id)}));
-        else if(this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
-      }
+      // 共享设备已经并进上面的卡片网格；只有在目录读取失败时才提示一下。
+      if(this.roomId==='*'&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
     }
     main.append(content);
     return main;
@@ -1475,7 +1475,7 @@ export class App {
     for(const button of this.root.querySelectorAll<HTMLButtonElement>('.home-topbar button,.room-tabs button'))button.disabled=true;
     for(const card of this.root.querySelectorAll<HTMLElement>('.device-grid > .device-card')){
       const selected=state.selected.has(card.dataset.deviceId??'');card.classList.toggle('arrange-selected',selected);card.setAttribute('aria-pressed',String(selected));
-      card.setAttribute('aria-label',`${card.querySelector('h3')?.textContent??'设备'}，${selected?'已选中':'未选中'}`);
+      card.setAttribute('aria-label',`${card.querySelector('.device-name-text')?.textContent||card.querySelector('h3')?.textContent||'设备'}${card.dataset.shared==='true'?'（共享）':''}，${selected?'已选中':'未选中'}`);
     }
     const shortcuts=this.root.querySelector<HTMLElement>('.scene-shortcuts');
     // Keep the held task mounted: replacing its section would lose pointer capture.
@@ -1552,9 +1552,22 @@ export class App {
   }
   /** 共享家庭里的设备；已经出现在当前家庭设备列表里的（同一 did）不重复显示。 */
   private sharedDeviceEntries(): SharedDeviceEntry[] {
-    const local=new Set((this.snapshot?.devices??[]).map(device=>device.did));
-    return sharedMembers(this.households.data??[]).filter(({device})=>!local.has(device.did));
+    return [...this.sharedMap().values()];
   }
+  /**
+   * 共享设备 did → 所属家庭。卡片网格、开关、打开面板都要用它找回家庭上下文，
+   * 每次渲染都重算一遍太浪费，按「目录数据 + 当前家庭」缓存。
+   */
+  private sharedMap():Map<string,SharedDeviceEntry>{
+    const data=this.households.data,homeId=this.snapshot?.homeId;
+    if(this.sharedCache&&this.sharedCache.data===data&&this.sharedCache.homeId===homeId)return this.sharedCache.map;
+    const local=new Set((this.snapshot?.devices??[]).map(device=>device.did));
+    const map=new Map<string,SharedDeviceEntry>();
+    for(const entry of sharedMembers(data??[]))if(!local.has(entry.device.did))map.set(entry.device.did,entry);
+    this.sharedCache={data,homeId,map};
+    return map;
+  }
+  private sharedEntry(did:string):SharedDeviceEntry|undefined{return this.sharedMap().get(did);}
 
   /** 共享设备的开关读数：一分钟一次即可，目录重拉后立刻补一次。 */
   private loadSharedSwitches(force=false):Promise<void>{
@@ -1596,7 +1609,13 @@ export class App {
 
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
-    const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
+    if(!preferences)return [];
+    // 共享设备并进同一套卡片网格，和自家设备一样显示、一样能开关。
+    // 房间筛选按「全屋」才并入：别人的房间 id 对当前家庭没有意义，
+    // 混进具体房间视图只会多出一堆对不上号的卡片。
+    const shared=this.roomId==='*'?[...this.sharedMap().values()].map(entry=>entry.device):[];
+    const inventory=[...(this.snapshot?.devices??[]),...shared];
+    const devices=localDevices(inventory,this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards);
     // 「在线设备」清单的勾选同时作用于这里：21 台在线 / 10 台离线就是首页图标卡片的范围。
     const status=this.homeStatusFilter;
     const shown=devices.filter(device=>deviceVisible(device,status));
@@ -1712,12 +1731,13 @@ export class App {
     void this.loadDashboardHistory(true);
   }
   /** 看板分类清单（灯光/空调/插座）要用的开关状态：取首页卡片的当前开关与进行中的写入。 */
-  private dashboardDeviceStates():Record<string,{on:boolean|null;pending?:boolean}>{
-    const states:Record<string,{on:boolean|null;pending?:boolean}>={};
+  private dashboardDeviceStates():Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>{
+    const states:Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>={};
     for(const device of this.snapshot?.devices??[]){
       const card=this.cardIndex.find(this.homeCards?.cards,device.did);
       if(!card)continue;
-      states[device.did]={on:card.selected,pending:!!this.homeCardOps.get(device.did)?.pending};
+      const power=cardPowerText(this.homeCards?.statuses?.find(status=>status.did===device.did));
+      states[device.did]={on:card.selected,pending:!!this.homeCardOps.get(device.did)?.pending,...(power?{power}:{})};
     }
     return states;
   }
@@ -1734,7 +1754,8 @@ export class App {
     }
     const deviceStates={...this.dashboardDeviceStates()};
     for(const [did,state] of Object.entries(this.sharedSwitches)){
-      deviceStates[did]={on:state.on,pending:!!state.pending};
+      const entry=this.sharedEntry(did);
+      deviceStates[did]={on:state.on,pending:!!state.pending,readOnly:!!entry?.device.sharedReadOnly,source:entry?.home.name};
     }
     return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>{const entry=sharedByDid.get(did);if(entry){void this.setSharedSwitch(entry,on);return;}const device=devices.find(item=>item.did===did);if(device)this.activateHomeCard(device,on?'on':'off');},statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
   }
@@ -1771,7 +1792,7 @@ export class App {
     const snapshot=this.snapshot;
     if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
     if(document.visibilityState==='hidden')return;
-    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&applianceDetailCategory(device)==='scale'&&(this.scaleCardFailures.get(device.did)??0)<3);
+    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&!this.sharedEntry(device.did)&&applianceDetailCategory(device)==='scale'&&(this.scaleCardFailures.get(device.did)??0)<3);
     if(!devices.length)return;
     let changed=false;
     await Promise.all(devices.map(async device=>{
@@ -1815,7 +1836,7 @@ export class App {
     if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
     if(document.visibilityState==='hidden')return;
     const now=Date.now();
-    const devices=this.filteredDevices().filter(entry=>entry.online&&!entry.sharedReadOnly&&routerPageEligible(entry)&&
+    const devices=this.filteredDevices().filter(entry=>entry.online&&!entry.sharedReadOnly&&!this.sharedEntry(entry.did)&&routerPageEligible(entry)&&
       ((this.routerFailures.get(entry.did)??0)<3||now>(this.routerRetryAt.get(entry.did)??0)));
     for(const device of devices){
       if(this.disposed)return;
@@ -1909,6 +1930,10 @@ export class App {
     return request.promise;
   }
   private displayedHomeCard(device:Device):HomeCardEntry|undefined{
+    // 共享设备没有本地卡片配置，用开关通道的读数合成一张电源卡：
+    // 这样首页卡片上的圆形开关、状态圆点、高亮都和自己家庭的卡片同一套。
+    const shared=this.sharedEntry(device.did);
+    if(shared)return this.sharedCardDisplay(shared);
     const card=this.cardIndex.find(this.homeCards?.cards,device.did);if(!card)return;
     if(card.group)return this.switchGroupSession(card)?.display;
     const external=this.widgetIntents.get(device.did);if(external&&!this.homeCardOps.get(device.did)?.pending&&!this.propertyOps.get(this.operationKey(device.did,card.binding.siid,card.binding.piid))?.pending)return cardDisplay(card,device,external,true);
@@ -1917,7 +1942,26 @@ export class App {
     const state=this.homeCardOps.display(card.did,cardReportedIntent(card),this.homeCardsReadVersion);
     return cardDisplay(card,device,state.value,!!state.phase);
   }
+  /** 共享设备的合成卡片：通道还没读到时只显示在线圆点，读到后就是一张标准电源卡。 */
+  private sharedCardDisplay(entry:SharedDeviceEntry):HomeCardEntry|undefined{
+    const {device}=entry,state=this.sharedSwitches[device.did];
+    if(!state)return undefined;
+    const reason=device.sharedReadOnly?'对方未共享控制权限':device.online?null:'设备离线';
+    return {did:device.did,kind:'power',selected:state.on,enabled:!reason,reason,visible:true,highlight:false,
+      binding:{siid:state.siid,piid:state.piid},action:state.on?'off':'on',cardType:0};
+  }
   private activateHomeCard(device:Device,intent:HomeCardIntent):void{
+    // 共享设备的写入必须带它自己的家庭 id，不能借当前家庭的上下文。
+    const shared=this.sharedEntry(device.did);
+    if(shared){
+      if(intent!=='on'&&intent!=='off')return;
+      if(this.arrangement||this.context||this.settingsOpen||!this.snapshot)return;
+      if(device.sharedReadOnly){this.uiNotice={tone:'error',title:'对方没有共享这台设备的控制权限'};this.render();return;}
+      if(!device.online||!this.sharedSwitches[device.did])return;
+      this.uiNotice=undefined;
+      void this.setSharedSwitch(shared,intent==='on');
+      return;
+    }
     const card=this.displayedHomeCard(device);
     if(!card?.enabled||this.arrangement||this.context||!this.snapshot)return;
     this.uiNotice=undefined;
@@ -2023,7 +2067,7 @@ export class App {
     const snapshot=this.snapshot;
     if(!snapshot||this.disposed||this.context||this.settingsOpen||this.accountOpen||this.arrangement||this.drag.active)return;
     if(document.visibilityState==='hidden')return;
-    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&speakerMetadataSupported(device.model)&&(this.speakerFailures.get(device.did)??0)<3).slice(0,2);
+    const devices=this.filteredDevices().filter(device=>device.online&&!device.sharedReadOnly&&!this.sharedEntry(device.did)&&speakerMetadataSupported(device.model)&&(this.speakerFailures.get(device.did)??0)<3).slice(0,2);
     if(!devices.length)return;
     let changed=false;
     await Promise.all(devices.map(async device=>{
@@ -2040,6 +2084,9 @@ export class App {
     if(changed)this.patchSpeakerCards();
   }
   private deviceCardCaption(device:Device):string {
+    // 共享设备的房间 id 属于别人的家庭，用「来源家庭 · 设备房间」更清楚。
+    const shared=this.sharedEntry(device.did);
+    if(shared)return [shared.home.name,device.roomName].filter(Boolean).join(' · ')||'共享设备';
     const rates=this.routerRateCaption(device.did);
     if(rates)return rates;
     const playing=this.speakerCardCaption(device);
@@ -2058,31 +2105,35 @@ export class App {
   }
   private renderDeviceCard(device: Device): HTMLElement {
     const shortcut=this.displayedHomeCard(device);
+    const shared=this.sharedEntry(device.did);
     const open=()=>{
       if(this.arrangement){const selected=this.arrangement.selected;selected.has(device.did)?selected.delete(device.did):selected.add(device.did);this.updateArrangementChrome();return;}
       const snapshot=this.snapshot;if(!snapshot)return;
       this.cardPress.activate(card,device.did,()=>{
         if(this.snapshot?.homeId!==snapshot.homeId||this.snapshot?.generation!==snapshot.generation||this.context||this.settingsOpen||this.accountOpen||this.arrangement)return;
-        void this.openPanel(device);
+        void this.openPanel(device,shared?.home.id);
       });
     };
     const session=this.templateSession(device);
-    const card=deviceCardView({size:this.visibleCardSize(device.did),device,shortcut,pending:!!this.homeCardOps.get(device.did)?.pending,artwork:this.deviceArtwork(device),caption:this.deviceCardCaption(device),selected:this.context?.did===device.did,open,activate:intent=>this.activateHomeCard(device,intent),presentation:session?.presentation,activateControl:(id,value)=>{if(!this.arrangement&&!this.drag.active)session?.write(id,value);}});
+    const card=deviceCardView({size:this.visibleCardSize(device.did),device,shortcut,pending:!!this.homeCardOps.get(device.did)?.pending||!!this.sharedSwitches[device.did]?.pending,artwork:this.deviceArtwork(device),caption:this.deviceCardCaption(device),badge:shared?'共享':undefined,selected:this.context?.did===device.did,open,activate:intent=>this.activateHomeCard(device,intent),presentation:session?.presentation,activateControl:(id,value)=>{if(!this.arrangement&&!this.drag.active)session?.write(id,value);}});
     if(speakerMetadataSupported(device.model)){
       card.dataset.speaker='true';
       const playback=this.speakerPlaybackFor(device);
       if(playback&&playback!=='unknown')card.dataset.playback=playback;
     }
+    // 共享设备标一下来源，右上的小标签让用户知道这台不是自己家的。
+    if(shared)card.dataset.shared='true';
     this.trackCardPresentation(card);
     this.homeCardBindings.set(card,JSON.stringify(device));
     this.cardPress.bind(card,device.did);
     const locked=this.preferences.view?.dragLocked!==false;
-    this.drag.bind(card,device.did,locked);
-    card.addEventListener('contextmenu',event=>{event.preventDefault();this.openDeviceMenu(device.did,event.clientX,event.clientY);});
+    // 共享设备不参与排列：它的顺序属于别人的家庭，写进本地视图顺序会污染自己的排布。
+    if(!shared)this.drag.bind(card,device.did,locked);
+    if(!shared)card.addEventListener('contextmenu',event=>{event.preventDefault();this.openDeviceMenu(device.did,event.clientX,event.clientY);});
     card.addEventListener('keydown',event=>{
       if(event.target===card&&['Enter',' '].includes(event.key)){event.preventDefault();open();return;}
-      if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();const rect=card.getBoundingClientRect();this.openDeviceMenu(device.did,rect.x+rect.width/2,rect.y+rect.height/2);}
-      else if(!locked&&event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const ids=[...card.closest('.device-grid')!.querySelectorAll<HTMLElement>(':scope > .device-card')].sort((a,b)=>Number(a.dataset.visualOrder)-Number(b.dataset.visualOrder)).map(c=>c.dataset.deviceId!),index=ids.indexOf(device.did),target=ids[index+(event.key==='ArrowLeft'?-1:1)];if(target)this.drag.moveByKeyboard(card,target);}
+      if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){event.preventDefault();if(shared)return;const rect=card.getBoundingClientRect();this.openDeviceMenu(device.did,rect.x+rect.width/2,rect.y+rect.height/2);}
+      else if(!locked&&!shared&&event.altKey&&['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();const ids=[...card.closest('.device-grid')!.querySelectorAll<HTMLElement>(':scope > .device-card')].sort((a,b)=>Number(a.dataset.visualOrder)-Number(b.dataset.visualOrder)).map(c=>c.dataset.deviceId!),index=ids.indexOf(device.did),target=ids[index+(event.key==='ArrowLeft'?-1:1)];if(target)this.drag.moveByKeyboard(card,target);}
     });
     return card;
   }
@@ -2198,6 +2249,7 @@ export class App {
 
   private async openPanel(device: Device, homeId?: string): Promise<void> {
     if (!this.snapshot) return;
+    this.stalePanelRecovery=0;
     this.clearPanel();
     // 共享家庭里的设备要用它自己家庭的控制上下文，不能借当前家庭。
     const context = { homeId: homeId ?? this.snapshot.homeId, generation: this.snapshot.generation, did: device.did };
@@ -2304,6 +2356,23 @@ export class App {
     this.root.querySelector<HTMLElement>('[data-focus-key=washer-program-order]')?.focus({preventScroll:true});
   }
 
+  private stalePanelRecovery=0;
+  /** 家庭 generation 变了但账号和同一个家庭还在：重载家庭、用新 generation 重开设备页，
+   *  这样「家庭或账号已经切换」不再要求用户手动关掉再打开。返回 true 表示已在恢复。 */
+  private recoverStalePanel(context:DeviceContext,epoch:number):boolean{
+    if(this.stalePanelRecovery>=2||!this.session?.loggedIn||!this.selectedHomeId)return false;
+    const homeId=context.homeId;
+    // 只恢复自己家庭的 context；共享设备用的是施主家庭，重载会把它清掉，交给用户重试。
+    if(homeId!==this.snapshot?.homeId)return false;
+    ++this.stalePanelRecovery;
+    const device=this.currentDevice();
+    void this.selectHome(homeId).then(()=>{
+      if(epoch!==this.panelEpoch||!device||this.snapshot?.homeId!==homeId)return;
+      const fresh=this.deviceIndex.find(this.snapshot.devices,device.did)??device;
+      void this.openPanel(fresh,homeId);
+    }).catch(()=>{/* 恢复失败就维持原错误态，下一次读取会再次呈现。 */});
+    return true;
+  }
   private panelSecondaryReadAt=0;
   private async readProperties(automatic = false, stateOnly = false): Promise<void> {
     if (automatic&&this.backgroundPaused() || !this.context || this.panelLoading || this.controlBusy) return;
@@ -2340,6 +2409,9 @@ export class App {
       this.panelLoading = false;
       const failure=normalizeError(error);this.handleSessionError(failure);
       if(stateOnly)return;
+      // 后端 generation 变化时旧 context 会一直报 staleContext。账号和家庭都还在时，
+      // 静默重载当前家庭拿到新 generation 并重开这台设备，别让用户手动「重新打开设备」。
+      if(failure.kind==='staleContext'&&this.recoverStalePanel(context,epoch))return;
       this.panelError = failure;if (!automatic || !this.editing()) this.render();
     } finally {
       if (epoch === this.panelEpoch && sameContext(context, this.context)) this.schedulePanelRefresh();

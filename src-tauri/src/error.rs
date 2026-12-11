@@ -24,7 +24,7 @@ impl AppError {
     pub fn protocol() -> Self {
         Self::new(
             "protocol",
-            "小米服务返回的数据格式无法识别，请稍后重试。",
+            "云端数据暂时无法解析，请点「重新连接」重试。",
             true,
         )
     }
@@ -34,8 +34,8 @@ impl AppError {
     pub fn stale() -> Self {
         Self::new(
             "staleContext",
-            "家庭或账号已经切换，请重新打开设备。",
-            false,
+            "设备信息已更新，请点「重新连接」刷新。",
+            true,
         )
     }
     pub fn network(error: reqwest::Error) -> Self {

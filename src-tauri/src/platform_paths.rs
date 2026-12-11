@@ -24,31 +24,22 @@ pub(crate) fn open_directory(directory: &Path) -> Result<()> {
     if !directory.is_absolute() || !directory.is_dir() {
         return Err(AppError::new("mediaStorage", "无法打开保存目录。", true));
     }
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    {
-        // 安卓等移动平台没有"用文件管理器打开文件夹"这个概念。
-        let _ = directory;
-        return Err(AppError::new("mediaStorage", "当前平台不支持打开保存目录。", true));
-    }
-    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-    {
-        #[cfg(windows)]
-        let mut command = {
-            use std::os::windows::process::CommandExt;
-            let mut command = std::process::Command::new("explorer.exe");
-            command.creation_flags(0x08000000);
-            command
-        };
-        #[cfg(target_os = "macos")]
-        let mut command = std::process::Command::new("open");
-        #[cfg(target_os = "linux")]
-        let mut command = std::process::Command::new("xdg-open");
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut command = std::process::Command::new("explorer.exe");
+        command.creation_flags(0x08000000);
         command
-            .arg(directory)
-            .spawn()
-            .map(|_| ())
-            .map_err(|_| AppError::new("mediaStorage", "无法打开保存目录。", true))
-    }
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(directory)
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| AppError::new("mediaStorage", "无法打开保存目录。", true))
 }
 
 #[cfg(feature = "desktop")]

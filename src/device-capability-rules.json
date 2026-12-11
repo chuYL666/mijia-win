@@ -67,12 +67,6 @@
     "security-management"
   ],
   "labels": {
-    "switch-status": "开关",
-    "saturability": "饱和度",
-    "count": "数量",
-    "position": "位置",
-    "current-position": "当前位置",
-    "target-position": "目标位置",
     "on": "开关",
     "mode": "模式",
     "brightness": "亮度",

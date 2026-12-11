@@ -381,7 +381,12 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
  return card;
 }
 
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,{on:boolean|null;pending?:boolean}>}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>}
+
+/** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
+export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
+ return status?.fields?.find(field=>field.visible&&/\bW\b/i.test(field.format?.unit??'')&&/功率/.test(field.format?.label??'')&&typeof field.text==='string'&&field.text.trim())?.text.trim();
+}
 /** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
 export type DashboardStatusFilter=DeviceStatusFilter;
 export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void}
@@ -425,7 +430,7 @@ interface DeviceSheetOptions{
  filter?:boolean;
  status?:DashboardStatusFilter;
  onStatusChange?:(show:DashboardStatusFilter)=>void;
- states?:Record<string,{on:boolean|null;pending?:boolean}>;
+ states?:Record<string,{on:boolean|null;pending?:boolean;/** 对方没给控制权：只显示状态，开关禁用。 */readOnly?:boolean;/** 共享设备的来源家庭，替代它自己的房间名。 */source?:string;/** 带计量能力的设备显示实时功率文案。 */power?:string}>;
  onToggle?:(did:string,on:boolean)=>void;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
@@ -443,15 +448,25 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  const list=element('div','dashboard-sheet-list');
  // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
  const metaText=(device:Device,on:boolean|null):string=>{
-  const parts=[device.roomName];
+  const state=states?.[device.did];
+  const parts=[state?.source??device.roomName];
   parts.push(device.online?'在线':'离线');
   if(device.online&&on!==null)parts.push(on?'正在工作':'已关闭');
+  // 带功率统计的设备把实时读数一起列出来，和自己的设备/共享设备一致。
+  if(state?.power)parts.push(state.power);
   return parts.filter(Boolean).join(' · ');
  };
  // 工作中 → 在线（关着）→ 离线，三级降序。
  const rankOf=(device:Device):number=>{
   if(!device.online)return 2;
   return states?.[device.did]?.on===true?0:1;
+ };
+ // 名称右侧挂「共享」小标签：同一张清单里自家设备和别人共享过来的设备一眼分开。
+ const nameLabel=(device:Device,shared:boolean):HTMLElement=>{
+  const name=element('span','dashboard-sheet-name');
+  name.append(element('span','dashboard-sheet-name-text',device.name||device.model));
+  if(shared)name.append(element('span','dashboard-sheet-tag','共享'));
+  return name;
  };
  const rowFor=(device:Device)=>{
   const state=states?.[device.did],on=state?.on??null;
@@ -463,7 +478,7 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
   if(onOpen)(main as HTMLButtonElement).type='button';
   main.append(
-   element('span','dashboard-sheet-name',device.name||device.model),
+   nameLabel(device,!!state?.source),
    element('span','dashboard-sheet-meta',metaText(device,on)));
   if(onOpen){
    main.title=`打开 ${device.name||device.model}`;
@@ -480,7 +495,8 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    toggle.setAttribute('aria-checked',String(on));
    toggle.setAttribute('aria-label',`${device.name||device.model}：${on?'关闭':'开启'}`);
    toggle.dataset.focusKey=`dashboard-sheet-switch-${device.did}`;
-   toggle.disabled=!!state?.pending;
+   toggle.disabled=!!state?.pending||!!state?.readOnly;
+   if(state?.readOnly)toggle.title='对方没有共享这台设备的控制权限';
    toggle.addEventListener('click',()=>{
     // 先本地翻状，云端写失败时下一次刷新会纠正，不用等整块看板重画。
     // 关掉后这行仍留在当前弹层里，方便点错时立刻再开回来。

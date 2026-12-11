@@ -1,5 +1,5 @@
 import {beforeEach,expect,it} from 'vitest';
-import {appendPoint,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
+import {appendPoint,cardPowerText,clearPoints,collectMetrics,dashboardCardsKey,latestSample,latestValue,loadPoints,mergeHistory,metricSeries,overviewCounts,readDashboardCards,writeDashboardCards} from './dashboard';
 import type {Device,HomeCardStatus} from './types';
 
 function stubStorage(){
@@ -29,6 +29,15 @@ it('aggregates readings even when the live read fell back to the cloud cache',()
  expect(metrics.power).toBe(20);
  expect(metrics.tds).toBeUndefined();
  expect(metrics.weight).toBeUndefined();
+});
+it('picks the formatted live watt text for a device sheet row',()=>{
+ const plug=status([field('功率','W',12.3)]);
+ plug.fields![0].text='12.3W';
+ expect(cardPowerText(plug)).toBe('12.3W');
+ // 电压等非功率字段不该被当成实时功率显示。
+ const other=status([field('电压','V',220)]);other.fields![0].text='220V';
+ expect(cardPowerText(other)).toBeUndefined();
+ expect(cardPowerText(undefined)).toBeUndefined();
 });
 it('accepts cached fields that are not marked live',()=>{
  const metrics=collectMetrics([status([field('相对湿度','',45,{percentage:true,live:false})])]);

@@ -1,5 +1,5 @@
 import {describe,it,expect,vi} from 'vitest';
-import {MonitorCatalogController,selectedMonitorMembers,type MonitorCatalog} from './monitor-catalog';
+import {MonitorCatalogController,scopeMonitorCatalog,selectedMonitorMembers,type MonitorCatalog} from './monitor-catalog';
 import type {Device,Home} from './types';
 const home=(id:string):Home=>({id,name:id,ownerId:'owner',rooms:[],shared:false});
 const device=(did:string,readOnly=false)=>({did,name:'同名摄像头',model:'test.camera.a',online:true,roomName:'客厅',sharedReadOnly:readOnly})as Device;
@@ -10,6 +10,16 @@ describe('whole-household monitor selection',()=>{
   const view=fixture();const members=selectedMonitorMembers(view);expect(members.map(m=>[m.home.id,m.device.did])).toEqual([['a','1'],['b','3']]);expect(members[0].device.sharedReadOnly).toBe(true);
   view.homes[0].excludedDeviceIds.push('1');expect(selectedMonitorMembers(view)[0].home.id).toBe('b');
   view.homes[1].error={message:'offline directory'};expect(selectedMonitorMembers(view)).toEqual([]);
+ });
+ it('keeps shared cameras in the wall while following a single household',()=>{
+  const view=fixture();view.allHomes=false;
+  const shared={...home('shared:42'),shared:true};
+  view.homes.push({home:shared,devices:[device('shared-cam')],excludedDeviceIds:[],error:null});
+  const scoped=scopeMonitorCatalog(view,'a');
+  expect(scoped.homes.map(h=>h.home.id)).toEqual(['a','shared:42']);
+  expect(selectedMonitorMembers(scoped).map(m=>m.device.did)).toContain('shared-cam');
+  expect(scopeMonitorCatalog(view,null).homes).toHaveLength(3);
+  expect(scopeMonitorCatalog({...view,allHomes:true},'a').homes).toHaveLength(3);
  });
  it('coalesces metadata reads and never starts a media connection to select a scope',async()=>{
   const pending=deferred<MonitorCatalog>(),load=vi.fn(()=>pending.promise),changed=vi.fn();

@@ -6,6 +6,7 @@ import {listen} from '@tauri-apps/api/event';
 import {emit} from '@tauri-apps/api/event';
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {api} from './api';
+import {scopeMonitorCatalog} from './monitor-catalog';
 import {normalizeError} from './logic';
 import {setupDesktopFrame} from './ui/desktop-frame';
 import {nativeFullscreen,setNativeFullscreen} from './desktop-fullscreen';
@@ -119,11 +120,9 @@ async function switchHome(homeId:string):Promise<void>{
 function exit():void{if(isTauri())void getCurrentWindow().close();}
 function report(message:string):void{notice.textContent=message;notice.hidden=false;notice.style.background='#3d2627';}
 
-/** The wall follows the household the main window shows unless every home is selected. */
+/** The wall follows the household the main window shows; shared cameras stay visible. */
 function scoped(catalog:MonitorCatalog,homeId:string|null):MonitorCatalog{
- if(catalog.allHomes||!homeId)return catalog;
- const homes=catalog.homes.filter(entry=>entry.home.id===homeId);
- return homes.length?{...catalog,homes}:catalog;
+ return scopeMonitorCatalog(catalog,homeId);
 }
 
 function load():Promise<void>{

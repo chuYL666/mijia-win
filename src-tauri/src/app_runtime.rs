@@ -217,7 +217,7 @@ fn tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     // 左键单击图标直接亮出主界面，所以菜单里不再单列「显示主界面」。
     let menu = Menu::with_items(app, &[&monitor, &restart, &check, &settings, &exit])?;
     let mut builder = TrayIconBuilder::with_id("mijia-main")
-        .tooltip("米家Desktop")
+        .tooltip("MiJian-win")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -325,7 +325,7 @@ impl PowerRequest {
     fn new() -> Option<Self> {
         unsafe {
             use windows_sys::Win32::System::{Power::*, Threading::*};
-            let mut reason = "米家Desktop 全屏监控\0".encode_utf16().collect::<Vec<_>>();
+            let mut reason = "MiJian-win 全屏监控\0".encode_utf16().collect::<Vec<_>>();
             let context = REASON_CONTEXT {
                 Version: 0,
                 Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,

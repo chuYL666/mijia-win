@@ -11,7 +11,7 @@ mod mp4;
 pub mod power;
 pub mod profiles;
 pub mod queue;
-pub mod rdt;
+mod rdt;
 mod record_cache;
 mod record_writer;
 mod relay;

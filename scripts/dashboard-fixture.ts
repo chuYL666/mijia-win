@@ -33,12 +33,15 @@ const devices: Device[] = [
   device('s1', '散热风扇', 'cuco.plug.cp1', '阿刺', true),
 ];
 
-const states: Record<string, { on: boolean | null; pending?: boolean }> = {
+const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?: boolean; source?: string; power?: string }> = {
   // 在线且开着 = 正在工作（绿色圆点）；在线但关着 = 在线（蓝色）；离线排最后（灰色）。
   l1: { on: true }, l2: { on: true },
   a1: { on: true }, a2: { on: true },
-  p1: { on: true }, p2: { on: true }, p3: { on: true }, p4: { on: false }, p5: { on: false },
-  s1: { on: true },
+  // 带计量能力的插座在清单里带上实时功率。
+  p1: { on: true, power: '12.3W' }, p2: { on: true, power: '56W' },
+  p3: { on: true }, p4: { on: false }, p5: { on: false },
+  // 别人单台共享的插座：清单里同样有开关，来源写施主昵称。
+  s1: { on: true, source: '阿莉' },
 };
 
 // 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。
@@ -83,7 +86,7 @@ const draw = () =>
         homeId: 'home',
         onRefresh: () => {},
         onToggleDevice: (did, on) => {
-          states[did] = { on };
+          states[did] = { ...states[did], on };
           draw();
           // 重画后弹层会关掉，截图脚本会重新点开分类。
         },

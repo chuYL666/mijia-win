@@ -41,7 +41,7 @@ export class ApplicationSettingsController{
   const status=this.data!.update,card=element('section','settings-card settings-about-card');
   const busy=this.updateBusy||['checking','downloading','ready','installing'].includes(status.state);
   const logo=element('img','settings-about-logo');logo.src=appIconUrl;logo.alt='';logo.draggable=false;
-  const identity=element('div','settings-about-identity',element('h2','settings-about-name','米家Desktop'),element('p','settings-about-version',`版本 ${status.currentVersion}`));
+  const identity=element('div','settings-about-identity',element('h2','settings-about-name','MiJian-win'),element('p','settings-about-version',`版本 ${status.currentVersion}`));
   const check=button(status.state==='checking'?'检查中…':'检查更新','settings-action settings-about-button',()=>{void this.checkUpdate();});
   check.prepend(icon('refresh'));check.dataset.focusKey='app-update-check';check.disabled=busy||!status.supported;
   card.append(element('header','settings-about-header',element('div','settings-about-brand',logo,identity),check));

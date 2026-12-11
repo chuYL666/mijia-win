@@ -173,7 +173,7 @@ class LiveCard {
    this.press.bind(this.card,device.did);this.drag.bind(this.card,report);if(this.kind)this.drag.native('started',this.kind);
    this.surface.replaceChildren(this.card);this.root.replaceChildren(this.surface);
   }else{
-   const heading=this.card.querySelector('h3');if(heading&&heading.textContent!==device.name)heading.textContent=device.name;
+   const heading=this.card.querySelector('.device-name-text')??this.card.querySelector('h3');if(heading&&heading.textContent!==device.name)heading.textContent=device.name;
    const art=this.card.querySelector<HTMLElement>('.device-artwork');if(art&&art.dataset.artworkKey!==deviceArtworkKey(device))art.replaceWith(deviceArtwork(device));
    const caption=this.card.querySelector('.device-room'),text=view.error?'设备暂不可用':this.caption(view);if(caption&&caption.textContent!==text)caption.textContent=text;
    this.card.classList.toggle('is-active',cardActive(shortcut,device));this.card.classList.toggle('offline',!device.online);

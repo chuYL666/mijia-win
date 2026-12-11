@@ -31,7 +31,11 @@
 .device-status .status-dot { width: 5px; height: 5px; background:#9ba4aa; }
 .device-status.is-online .status-dot { background:#18b69b; }
 .device-card-label { min-width: 0; }
-.device-card h3 { color:inherit; font-size: 16px; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-card h3 { color:inherit; display:flex; align-items:center; gap:.36em; min-width:0; font-size: 16px; font-weight: 600; line-height: 1.2; }
+.device-card h3 > .device-name-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 共享设备的来源标签：名字旁边的小胶囊，不参与省略，始终可读。 */
+.device-shared-tag { flex:none; display:inline-flex; align-items:center; height:1.5em; padding:0 .5em; border-radius:999px; background:var(--surface-tint,#dbe7f0); color:var(--text-secondary,#3d627a); box-shadow:inset 0 0 0 1px #c2d7e6; font-size:max(.55em,9px); font-weight:600; line-height:1; letter-spacing:.02em; white-space:nowrap; }
+:root[data-theme="dark"] .device-shared-tag { background:#2c4657; color:#a8cadd; box-shadow:inset 0 0 0 1px #3f6a80; }
 .device-room { margin-top: 2px; color:var(--text-secondary,#8c959c); font-size: 12px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 音箱正在播放时副标题带一个状态点和语义色；暂停用警示色，其余保持次要色。 */
 .device-card[data-playback="playing"] .device-room,
