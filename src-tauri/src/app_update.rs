@@ -20,6 +20,8 @@ const MAX_PACKAGE: u64 = 256 * 1024 * 1024;
 /// keeps serving. A source that stops sending data for this long is abandoned
 /// in favour of the other mirror instead of leaving the user on a frozen bar.
 const STALL: Duration = Duration::from_secs(10);
+/// 下载站拉取失败后，等待这么久再回退到 GitHub 发布直链。
+const SITE_FALLBACK_DELAY: Duration = Duration::from_secs(15);
 /// The household download site mirrors every release asset under `gh/`, which is
 /// usually much faster than the GitHub asset CDN in mainland China. The share
 /// code is the site's public gate; it is part of the URL, not a credential.
@@ -306,6 +308,9 @@ impl Updates {
         if let Ok(found) = self.site_discover(app).await {
             return Ok(found);
         }
+        // 下载站拉取失败后先等一会儿再回退 GitHub：国内网络偶发抖动时，
+        // 立刻切源往往同样失败，稍等能让连接恢复，也避免用户看到一闪而过的错误。
+        tokio::time::sleep(SITE_FALLBACK_DELAY).await;
         let release: Release = json_get(
             &self.client,
             &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),

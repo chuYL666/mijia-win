@@ -383,7 +383,7 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
 
 /** 看板清单里每台设备的开关读数与写入通道。 */
 export interface DashboardDeviceState{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string;model?:string;/** 直接写属性用的通道（首页卡片或共享设备探测到的 on）。 */binding?:{siid:number;piid:number};/** 写入要用的家庭 id（共享设备用施主家庭）。 */homeId?:string}
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>;/** 共享设备的 did：清单里在设备名后挂「共享」标签，和家庭自有设备区分。 */sharedIds?:ReadonlySet<string>}
 
 /** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
 export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
@@ -433,12 +433,14 @@ interface DeviceSheetOptions{
  status?:DashboardStatusFilter;
  onStatusChange?:(show:DashboardStatusFilter)=>void;
  states?:Record<string,DashboardDeviceState>;
+ /** 共享设备 did 集合，决定名字后是否显示「共享」标签。 */
+ sharedIds?:ReadonlySet<string>;
  onToggle?:(did:string,on:boolean)=>void;
  /** 清单是否允许开关：只有灯光/空调/插座传 true，在线统计和监控清单都不给开关。 */
  allowToggle?:boolean;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
- const {onOpen,filter=false,status,onStatusChange,states,onToggle}=options;
+ const {onOpen,filter=false,status,onStatusChange,states,sharedIds,onToggle}=options;
  // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
  // 「监控」摄像头也没有开关；只有灯光/空调/插座这三类清单才显示开关。
  const showToggle=!filter&&options.allowToggle===true&&!!onToggle;
@@ -486,7 +488,7 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
   const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
   if(onOpen)(main as HTMLButtonElement).type='button';
   main.append(
-   nameLabel(device,!!state?.source),
+   nameLabel(device,!!sharedIds?.has(device.did)||!!state?.source),
    element('span','dashboard-sheet-meta',metaText(device,on)));
   if(onOpen){
    main.title=`打开 ${device.name||device.model}`;
@@ -719,7 +721,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice,allowToggle});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,sharedIds:model.sharedIds,onToggle:options.onToggleDevice,allowToggle});
    });
   }
   return node;

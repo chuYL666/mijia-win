@@ -1301,8 +1301,8 @@ export class App {
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
-    // 共享设备固定在房间栏最右侧：房间再多也看得见，点进去只看别人共享来的设备。
-    rooms.append(button(`共享设备${this.sharedMap().size?` ${this.sharedMap().size}`:''}`, `room-tab room-tab-shared${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
+    // 共享设备不再单开标签，直接并入「全屋」卡片网格，和自家设备混排；
+    // 区分靠每张卡片名字后的「共享」标签，不再有独立的共享设备页。
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
@@ -1334,7 +1334,7 @@ export class App {
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
       // 共享设备已经并进上面的卡片网格；只有在目录读取失败时才提示一下。
-      if((this.roomId==='*'||this.roomId==='@shared')&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
+      if(this.roomId==='*'&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
     }
     main.append(content);
     return main;
@@ -1612,12 +1612,6 @@ export class App {
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     if(!preferences)return [];
-    // 「共享设备」栏只看共享来的设备，不再混入当前家庭的卡片。
-    if(this.roomId==='@shared'){
-      const sharedEntries=[...this.sharedMap().values()].map(entry=>entry.device);
-      return localDevices(sharedEntries,undefined,[],'@shared',preferences,false,[])
-        .filter(device=>deviceVisible(device,this.homeStatusFilter));
-    }
     // 共享设备并进同一套卡片网格，和自家设备一样显示、一样能开关。
     // 房间筛选按「全屋」才并入：别人的房间 id 对当前家庭没有意义，
     // 混进具体房间视图只会多出一堆对不上号的卡片。
@@ -1810,7 +1804,7 @@ export class App {
         model:entry?.device.model,binding:{siid:state.siid,piid:state.piid},homeId:entry?.home.id,
         ...(this.dashboardToggleOverride[did]!==undefined?{on:this.dashboardToggleOverride[did]}:{})};
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates,sharedIds:new Set(sharedByDid.keys())},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

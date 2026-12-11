@@ -33,6 +33,8 @@ const devices: Device[] = [
   device('p6', '吊扇', 'cuco.fan.fs1', '出租屋卧室', true),
   // 别人单台共享给我的插座：副标题显示施主昵称，和自家设备一起统计、一起排序。
   device('s1', '散热风扇', 'cuco.plug.cp1', '阿刺', true),
+  // 共享摄像头：没有开关通道，deviceStates 里没有 source；仍要在名字后显示「共享」标签。
+  device('s2', '楼梯外', 'chuanqmi.camera.ipc021', '杜杰', true),
 ];
 
 const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?: boolean; source?: string; power?: string }> = {
@@ -64,6 +66,7 @@ const draw = () =>
         devices,
         monitors,
         deviceStates: states,
+        sharedIds: new Set(['s1', 's2']),
         climate: { device: '桌面温湿度计', manual: false },
         energy: {
           today: 0.52,

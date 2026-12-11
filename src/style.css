@@ -155,9 +155,6 @@ body .device-card.device-drag-ghost { position:fixed; z-index:60; margin:0; poin
 .room-tab.active { color:var(--on-color,white); }
 .room-tab.active::after { background:var(--surface-selected,white); }
 .room-tab.out-of-scope { opacity: 1; cursor: default; }
-/* 共享设备固定在房间栏右端，房间横向滚动时始终留在视野里。 */
-.room-tabs .room-tab-shared { position: sticky; right: 0; z-index: 2; margin-left: auto; padding-left: 16px; padding-right: 16px; background: linear-gradient(90deg, #0d293a00, var(--home-tab-pinned-bg, #0d293a) 46%); backdrop-filter: blur(8px); }
-.room-tabs .room-tab-shared::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: #ffffff35; }
 .home-content { position: relative; padding-top: 16px; padding-bottom: 24px; scrollbar-width: none; }
 .home-content::-webkit-scrollbar { display:none; }
 .home-content > .notice { margin-bottom: 10px; }

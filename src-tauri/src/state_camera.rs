@@ -587,11 +587,12 @@ impl AppState {
         // or logout cannot leave a just-negotiated stream behind.
         let inner = self.inner.lock().await;
         inner.check(&home_id, generation)?;
+        // 共享摄像头不在当前家庭的 devices 里，走 find_device 才能找到它；
+        // 否则刚协商好的会话会被这里的家庭列表校验误判成过期。
         if !inner.cloud.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cloud))
             || !inner
-                .devices
-                .iter()
-                .any(|d| d.did == did && d.model == device.model && d.online)
+                .find_device(&did)
+                .is_some_and(|d| d.model == device.model && d.online)
         {
             return Err(AppError::stale());
         }

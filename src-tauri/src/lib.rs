@@ -427,6 +427,10 @@ mod desktop {
         did: String,
         quality: Option<String>,
     ) -> Result<String> {
+        // 共享摄像头可能属于九宫格里的施主家庭上下文，和其它摄像头命令一样
+        // 先解析作用域，否则单独打开会用当前家庭校验施主家庭的 did 而报过期。
+        let scoped = state.monitor_camera_context(&home_id, generation, &did).await?;
+        let state = scoped.as_ref().unwrap_or(state.inner());
         state.start_camera(home_id, generation, did, quality).await
     }
 
