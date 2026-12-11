@@ -17,7 +17,7 @@ export function sharedDevicesSection(entries:SharedDeviceEntry[],options:SharedD
   element('h2','shared-devices-title','共享设备'),
   element('span','shared-devices-count',`${entries.length} 台`));
  section.append(head,
-  element('p','shared-devices-note','来自别人共享给我的家庭，点开即可查看和操作；对方没给控制权的设备仍只能查看。'));
+  element('p','shared-devices-note','来自别人共享给我的家庭和设备，点开即可查看和操作；对方没给控制权的设备仍只能查看。'));
  const grid=element('div','shared-devices-grid');
  for(const entry of entries){
   const {home,device}=entry;

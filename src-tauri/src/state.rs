@@ -932,7 +932,15 @@ impl AppState {
                 .find(|h| h.id == home_id)
                 .map(|h| h.owner_id.clone())
                 .ok_or_else(AppError::stale)?;
-            (cloud, inner.devices.clone(), owner)
+            // 共享设备也进看板统计，口径和自己家庭的设备保持一致；
+            // 对方只给了查看权限的设备由 dashboard::load 内部按 shared_read_only 排除。
+            let mut devices = inner.devices.clone();
+            for device in &inner.shared_devices {
+                if !devices.iter().any(|current| current.did == device.did) {
+                    devices.push(device.clone());
+                }
+            }
+            (cloud, devices, owner)
         };
         let load = async {
             // 设置里的「室内温湿度来源」；读不到就按自动（温湿度计）处理。

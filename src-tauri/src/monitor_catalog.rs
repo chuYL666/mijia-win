@@ -70,6 +70,33 @@ async fn fetch(cloud: Arc<Cloud>) -> Result<Vec<Household>> {
         async move { cloud.monitor_devices(&home).await }
     })
     .await?;
+    // 别人「单台」共享给我的摄像头也不在任何家庭列表里，按施主补一组，
+    // 九宫格和看板的监控统计才和首页、自己家庭的设备一致。
+    let mut known: std::collections::HashSet<String> = homes
+        .iter()
+        .flat_map(|household| household.devices.iter().map(|device| device.did.clone()))
+        .collect();
+    if let Ok(shared) = cloud.separated_devices().await {
+        let mut groups: Vec<(String, Home, Vec<Device>)> = Vec::new();
+        for (home, device) in shared {
+            if !known.insert(device.did.clone()) || !crate::monitor::eligible(&device) {
+                continue;
+            }
+            match groups
+                .iter_mut()
+                .find(|(home_id, _, _)| home_id == &home.id)
+            {
+                Some((_, _, devices)) => devices.push(device),
+                None => groups.push((home.id.clone(), home, vec![device])),
+            }
+        }
+        homes.extend(groups.into_iter().map(|(_, home, devices)| Household {
+            home,
+            devices,
+            error: None,
+            excluded_device_ids: vec![],
+        }));
+    }
     // One model batch across all homes, using the same account-scoped image
     // cache as home cards. Preserve each membership's custom cover and identity.
     let mut cameras: Vec<_> = homes

@@ -530,7 +530,11 @@ mod desktop {
     async fn monitor_catalog(state:tauri::State<'_,AppState>,force:bool)->Result<crate::monitor_catalog::View>{Box::pin(state.monitor_catalog_view(force)).await}
     /// 合并显示用：所有家庭（我的 + 共享给我的）的设备目录。
     #[tauri::command]
-    async fn account_devices(state:tauri::State<'_,AppState>)->Result<Vec<crate::household_catalog::Household>>{Box::pin(state.account_devices()).await}    #[tauri::command]
+    async fn account_devices(state:tauri::State<'_,AppState>)->Result<Vec<crate::household_catalog::Household>>{Box::pin(state.account_devices()).await}
+    /// 共享设备的开关读数，供看板分类清单显示与原地开关。
+    #[tauri::command]
+    async fn shared_switches(state:tauri::State<'_,AppState>)->Result<Vec<crate::household_catalog::SharedSwitch>>{Box::pin(state.shared_switches()).await}
+    #[tauri::command]
     async fn change_monitor_selection(state:tauri::State<'_,AppState>,scope:String,home_id:String,did:String,excluded:bool)->Result<crate::monitor_catalog::View>{state.change_monitor_selection(scope,home_id,did,excluded).await}
     #[tauri::command]
     async fn create_monitor_all(state:tauri::State<'_,AppState>,generation:u64,dids:Vec<String>)->Result<String>{Box::pin(state.create_monitor_all(generation,dids)).await}
@@ -1518,6 +1522,7 @@ mod desktop {
                 monitor_detail_close,
                 monitor_catalog, change_monitor_selection, create_monitor_all, read_monitor_all, retry_monitor_all, stop_monitor_all,
                 account_devices,
+                shared_switches,
                 create_monitor,
                 read_monitor,
                 retry_monitor,
