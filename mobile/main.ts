@@ -9,10 +9,15 @@ import { CameraMicrophoneFrames } from '../src/camera-microphone-frames';
 import { MicrophoneConditioning } from '../src/microphone-conditioning';
 import { isAir, isLight, isPlug, isCurtain, overviewCounts } from '../src/device-categories';
 import { deviceChoiceLabel, devicePropertyLabel, deviceServiceLabel, deviceUnit } from '../src/device-labels';
+import { monitorPresets, monitorPresetGrid } from '../src/monitor-layout';
+
+declare const __APP_VERSION__: string;
 
 const POLL_INTERVAL = 120;
-const MAX_TILES = 9;
-const APP_VERSION = '0.4.28';
+/// 后端解码进程池一屏上限 25 路（camera_decode::MAX_WORKERS / MAX_PAGE_CAMERAS），
+/// 档位可以选到 36 格排布，但实际接入的设备不超过 25 路。
+const MAX_PAGE = 25;
+const APP_VERSION = __APP_VERSION__;
 // HEVC 走哪条路由 WebView 自己的 MSE 能力决定，不能写死：
 // 新版 WebView（如 157）自带 HEVC 硬解，用它自己的 MSE 就能出图（0.4.4 走的就是这条路）；
 // Android 11 的 WebView 92 不支持 HEVC MSE，才切到原生 ExoPlayer 层。
@@ -54,6 +59,18 @@ function show(name) {
   const dashTab = el('tab-dash');
   if (wallTab) wallTab.classList.toggle('is-active', name === 'wall');
   if (dashTab) dashTab.classList.toggle('is-active', name === 'dash');
+}
+
+// 监控墙分屏档位：4 / 9 / 16 / 25 / 36，排布与桌面端一致。
+const PRESET_KEY = 'mijia.wall-preset.mobile';
+function readPreset() {
+  const value = Number(localStorage.getItem(PRESET_KEY));
+  return monitorPresets.includes(value) ? value : 9;
+}
+let wallPreset = readPreset();
+function setWallPreset(preset) {
+  wallPreset = preset;
+  try { localStorage.setItem(PRESET_KEY, String(preset)); } catch { /* 存储不可用时仅当次生效 */ }
 }
 
 // 安卓强制 edge-to-edge，WebView 里 env(safe-area-inset-*) 恒为 0，
@@ -2071,15 +2088,15 @@ async function loadHome(homeId) {
   wall.close();
   const devices = await invoke('mobile_cameras', { homeId });
   const online = devices.filter((device) => device.online);
-  const chosen = (online.length ? online : devices).slice(0, MAX_TILES);
+  const candidates = online.length ? online : devices;
+  // 档位决定格子排布（与桌面端一致）；实际接入路数不超过后端解码上限 25。
+  const { columns, rows } = monitorPresetGrid(wallPreset);
+  const chosen = candidates.slice(0, Math.min(MAX_PAGE, wallPreset));
   if (!chosen.length) {
     show('empty');
     return;
   }
   wall.prepare(chosen);
-  // 监控墙按 2 列铺满视口：行数由路数决定，每行等高、不滚动，格子之间不留缝。
-  const columns = 2;
-  const rows = Math.max(1, Math.ceil(chosen.length / columns));
   const grid = el('grid');
   grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
   grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
@@ -2175,7 +2192,45 @@ function isControlable(device) {
   return isLight(device) || isAir(device) || isPlug(device) || isCurtain(device);
 }
 
-function sheetRow(device, kind) {
+function makeShortcutToggle(device, shortcut) {
+  const toggle = document.createElement('span');
+  // 先定好基础类名再同步开关态：直接赋值 className 会把前面加上的 is-on 一起清掉，
+  // 结果读到的“开”永远被画成“关”。
+  toggle.className = 'ctl-switch' + (device.online ? '' : ' is-locked');
+  const sync = () => toggle.classList.toggle('is-on', shortcut.on === true);
+  sync();
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', String(shortcut.on === true));
+  toggle.tabIndex = 0;
+  const knob = document.createElement('span');
+  knob.className = 'knob';
+  toggle.append(knob);
+  toggle.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    if (!device.online || toggle.classList.contains('is-busy')) return;
+    const next = !toggle.classList.contains('is-on');
+    toggle.classList.add('is-busy');
+    try {
+      await invoke('mobile_set_property', {
+        homeId: currentHomeId,
+        did: device.did,
+        siid: shortcut.siid,
+        piid: shortcut.piid,
+        value: next,
+      });
+      shortcut.on = next;
+      sync();
+      toggle.setAttribute('aria-checked', String(next));
+    } catch (error) {
+      panelStatus(`操作失败：${error?.message || error}`);
+    } finally {
+      toggle.classList.remove('is-busy');
+    }
+  });
+  return toggle;
+}
+
+function sheetRow(device, kind, shortcutMap) {
   const row = document.createElement('div');
   row.className = 'sheet-row';
   row.dataset.online = device.online ? 'true' : 'false';
@@ -2193,7 +2248,17 @@ function sheetRow(device, kind) {
   const state = document.createElement('span');
   state.className = 'sheet-state';
   state.textContent = device.online ? '在线' : '离线';
-  row.append(dot, main, state);
+
+  const shortcut = shortcutMap?.get(device.did);
+  if (shortcut && shortcut.writable && shortcut.on !== null && shortcut.on !== undefined) {
+    row.append(dot, main, makeShortcutToggle(device, shortcut));
+  } else if (shortcut) {
+    // 读不到当前值就只显示状态文字，不要把“未知”画成一个关着的开关。
+    state.textContent = shortcut.on === true ? '开' : shortcut.on === false ? '关' : '状态未知';
+    row.append(dot, main, state);
+  } else {
+    row.append(dot, main, state);
+  }
   const tappable = kind !== 'monitor' && isControlable(device);
   if (tappable) {
     row.classList.add('is-tappable');
@@ -2203,15 +2268,44 @@ function sheetRow(device, kind) {
 }
 
 /// 打开设备清单。kind='online' 时多一条在线/离线勾选；可控制设备行可点进详情面板。
+async function loadShortcutMap(devices) {
+  const map = new Map();
+  if (!devices.length) return map;
+  try {
+    const list = await invoke('mobile_shortcuts', {
+      homeId: currentHomeId,
+      dids: devices.map((device) => device.did),
+    });
+    for (const item of list) map.set(item.did, item);
+  } catch {
+    /* 拉不到主开关状态就退回普通清单行，不影响打开详情。 */
+  }
+  return map;
+}
+
 function openSheet(title, devices, kind) {
   el('sheet-title').textContent = title;
   const list = el('sheet-list');
   const count = el('sheet-count');
   const filterBar = el('sheet-filter');
   filterBar.replaceChildren();
+  // 先按设备清单把弹层画出来，开关状态随后补：之前等整批云端读返回才显示，
+  // 点一下卡片要等好几秒。
+  let shortcutMap = new Map();
+  let visible = devices;
 
-  const draw = (visible) => {
-    list.replaceChildren(...visible.map((device) => sheetRow(device, kind)));
+  // 排序：正在开启的设备排最前，其次在线，离线和读不到状态的沉到最后。
+  const rowRank = (device) => {
+    const shortcut = shortcutMap.get(device.did);
+    if (shortcut && shortcut.on === true) return 0;
+    if (device.online) return 1;
+    return 2;
+  };
+
+  const draw = (next) => {
+    visible = next;
+    const ordered = [...visible].sort((a, b) => rowRank(a) - rowRank(b));
+    list.replaceChildren(...ordered.map((device) => sheetRow(device, kind, shortcutMap)));
     count.textContent = `${visible.length} / ${devices.length} 台`;
     if (!devices.length) {
       const empty = document.createElement('p');
@@ -2257,6 +2351,13 @@ function openSheet(title, devices, kind) {
 
   draw(devices);
   el('sheet').classList.remove('hidden');
+  // 开关状态异步补，回来后再按当前筛选重画一次。
+  void loadShortcutMap(devices).then((map) => {
+    if (!map.size) return;
+    shortcutMap = map;
+    if (el('sheet').classList.contains('hidden')) return;
+    draw(visible);
+  });
 }
 
 function closeSheet() {
@@ -2542,6 +2643,61 @@ el('sheet-close').addEventListener('click', closeSheet);
 el('sheet').addEventListener('click', (event) => {
   if (event.target === el('sheet')) closeSheet();
 });
+
+/* ---------- 分屏档位：4 / 9 / 16 / 25 / 36，排布与桌面端一致 ---------- */
+function updatePresetBtn() {
+  el('preset-btn').textContent = `${wallPreset} 路`;
+}
+function renderPresetOptions() {
+  const list = el('preset-list');
+  list.innerHTML = '';
+  for (const preset of monitorPresets) {
+    const { columns, rows } = monitorPresetGrid(preset);
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'preset-option' + (preset === wallPreset ? ' is-active' : '');
+    const title = document.createElement('span');
+    title.textContent = `${preset} 路`;
+    const desc = document.createElement('span');
+    desc.className = 'preset-grid-desc';
+    desc.textContent = `${columns} × ${rows}`;
+    option.append(title, desc);
+    option.addEventListener('click', () => {
+      setWallPreset(preset);
+      updatePresetBtn();
+      closePresetSheet();
+      void loadHome(currentHomeId);
+    });
+    list.appendChild(option);
+  }
+}
+function openPresetSheet() {
+  renderPresetOptions();
+  el('preset-sheet').classList.remove('hidden');
+}
+function closePresetSheet() {
+  el('preset-sheet').classList.add('hidden');
+}
+el('preset-btn').addEventListener('click', openPresetSheet);
+el('preset-close').addEventListener('click', closePresetSheet);
+el('preset-sheet').addEventListener('click', (event) => {
+  if (event.target === el('preset-sheet')) closePresetSheet();
+});
+updatePresetBtn();
+
+/* ---------- 画面填充：铺满（裁边、格子间无缝）/ 完整（等比缩放、看全画面） ---------- */
+const FILL_KEY = 'mijia.wall-fill.mobile';
+let wallFill = localStorage.getItem(FILL_KEY) === 'contain' ? 'contain' : 'cover';
+function applyFill() {
+  el('grid').classList.toggle('fill-contain', wallFill === 'contain');
+  el('fill-btn').textContent = wallFill === 'cover' ? '铺满' : '完整';
+  try { localStorage.setItem(FILL_KEY, wallFill); } catch { /* 存储不可用时仅当次生效 */ }
+}
+el('fill-btn').addEventListener('click', () => {
+  wallFill = wallFill === 'cover' ? 'contain' : 'cover';
+  applyFill();
+});
+applyFill();
 
 let loginTimer;
 let loginDeadline = 0;

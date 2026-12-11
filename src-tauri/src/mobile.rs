@@ -1134,6 +1134,122 @@ async fn mobile_run_action(
     Ok(cloud.panel_action(&panel, siid, aiid, inputs).await?)
 }
 
+/// 清单内联快捷开关：返回每台设备主电源开关的定位信息与当前值。
+/// 找不到可内联开关的设备不返回，前端退化为点击进详情面板。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutState {
+    pub did: String,
+    pub siid: u32,
+    pub piid: u32,
+    /// 读不到就是 `None`，前端显示“未知”，绝不能当成“关”画出来。
+    pub on: Option<bool>,
+    pub writable: bool,
+}
+
+/// 主电源开关：只认名字明确是开关、且可写的布尔属性。
+/// 摄像头、音箱、体脂秤这些设备也有布尔属性（移动侦测、静音、开关机），
+/// 以前“退回第一个布尔属性”会把它们硬渲染成电源开关，看着全是一排“关”。
+fn find_main_switch(panel: &DevicePanel) -> Option<(u32, u32, bool)> {
+    const SWITCH_NAMES: [&str; 5] = ["switch", "on", "power", "switch-status", "power-on"];
+    for service in &panel.services {
+        for property in &service.properties {
+            if property.format != "bool" {
+                continue;
+            }
+            if !SWITCH_NAMES.contains(&property.name.as_str()) {
+                continue;
+            }
+            if property.access.iter().any(|access| access == "write") {
+                return Some((property.siid, property.piid, true));
+            }
+        }
+    }
+    None
+}
+
+/// 读一台设备的主开关。只请求这一个属性：面板全量读会把几十个属性打包下发，
+/// 电量插座这类设备一次答不完或被拒，开关值就被读成空、在清单里显示成“关”。
+async fn read_shortcut(
+    cloud: &Arc<Cloud>,
+    specs: &SpecRepository,
+    device: &Device,
+) -> Option<ShortcutState> {
+    // 摄像头没有“电源通断”这回事，它的 bool 属性是开关机/看家/侦测之类，
+    // 画成电源开关只会误导，所以监控类设备一律不给行尾开关。
+    if crate::monitor::eligible(device) {
+        return None;
+    }
+    let panel = specs.panel(device).await.ok()?;
+    let (siid, piid, writable) = find_main_switch(&panel)?;
+    let params = vec![serde_json::json!({
+        "did": panel.control_did(),
+        "siid": siid,
+        "piid": piid,
+    })];
+    let mut on = None;
+    // 偶发一次读失败不必让整行显示未知，重试一次再放弃。
+    for _ in 0..2 {
+        if let Ok(rows) = cloud.read(params.clone()).await {
+            on = rows
+                .iter()
+                .find(|row| {
+                    row["siid"] == siid && row["piid"] == piid && row["code"] == 0
+                })
+                .and_then(|row| row["value"].as_bool());
+            if on.is_some() {
+                break;
+            }
+        }
+    }
+    // 读不到真实状态就不给行尾开关：与其画一个假的“关”，不如退回“在线”文字，
+    // 用户点进详情仍然能控制。
+    let on = on?;
+    Some(ShortcutState {
+        did: device.did.clone(),
+        siid,
+        piid,
+        on: Some(on),
+        writable: writable && !device.shared_read_only,
+    })
+}
+
+#[tauri::command]
+async fn mobile_shortcuts(
+    state: tauri::State<'_, MobileState>,
+    home_id: String,
+    dids: Vec<String>,
+) -> Result<Vec<ShortcutState>> {
+    let cloud = state.cloud().await?;
+    let home = state.home(&home_id, &cloud).await?;
+    // 一次拿全量设备清单，避免每台设备都重新拉一遍家庭下的设备列表。
+    let all = cloud.devices(&home).await?;
+    let mut targets = Vec::new();
+    for did in dids {
+        if let Some(device) = all.iter().find(|device| device.did == did) {
+            targets.push(device.clone());
+        }
+    }
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let specs = state.specs.clone();
+    let mut stream = futures_util::stream::iter(targets)
+        .map(|device| {
+            let cloud = cloud.clone();
+            let specs = specs.clone();
+            async move { read_shortcut(&cloud, &specs, &device).await }
+        })
+        .buffer_unordered(6);
+    let mut out = Vec::new();
+    while let Some(item) = stream.next().await {
+        if let Some(item) = item {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 async fn mobile_cameras(
     state: tauri::State<'_, MobileState>,
@@ -1595,6 +1711,7 @@ pub fn run() {
             mobile_panel,
             mobile_set_property,
             mobile_run_action,
+            mobile_shortcuts,
             mobile_cameras,
             mobile_monitor_create,
             mobile_monitor_listen,

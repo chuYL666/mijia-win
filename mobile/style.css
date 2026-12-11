@@ -148,6 +148,39 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 }
 .icon-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* 分屏档位按钮：显示当前路数，点开选 4 / 9 / 16 / 25 / 36 */
+.preset-btn {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+.preset-btn:active { opacity: .75; }
+.preset-list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.preset-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: 16px;
+  background: var(--md-surface-container);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+}
+.preset-option.is-active { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.preset-option .preset-grid-desc { font-size: 12px; color: var(--md-on-surface-variant); font-weight: 400; }
+.preset-option.is-active .preset-grid-desc { color: var(--md-on-primary-container); }
+
 /* ---------- 启动 / 登录 ---------- */
 .spinner {
   width: 40px;
@@ -353,6 +386,8 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
 }
 .tile.expanded video,
 .tile.theater video { object-fit: contain; }
+/* 墙模式“完整”：等比缩放看到全部画面，格子内空出黑边是可接受的代价。 */
+#grid.fill-contain .tile:not(.expanded):not(.theater) video { object-fit: contain; }
 .tile.expanded video {
   width: 100%;
   height: 100%;
@@ -480,6 +515,9 @@ button.small { height: 36px; padding: 0 12px; font-size: 14px; }
   border-radius: 0;
   box-shadow: none;
   background: #000;
+  /* 放大后底部操作区要避开固定 tab 栏，方向键/工具按钮不被压住。 */
+  padding-bottom: calc(var(--tabs-h, 58px) + var(--inset-bottom, env(safe-area-inset-bottom, 0px)));
+  box-sizing: border-box;
 }
 .tile.theater {
   position: fixed;

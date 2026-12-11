@@ -19,6 +19,8 @@ export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-false}"
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
 
 echo "== 1/3 构建移动端前端 =="
+# 前端版本号与 APK versionName 保持一致，检查更新时按这个版本和 Release 比对。
+export VITE_APP_VERSION="$(grep '^tauri.android.versionName=' "$ROOT/src-tauri/gen/android/app/tauri.properties" | cut -d= -f2)"
 npm run build:mobile
 
 echo "== 2/3 把前端资源放进 APK assets =="

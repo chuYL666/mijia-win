@@ -36,6 +36,8 @@
         <div class="top-row">
           <h1>米家九宫格</h1>
           <div class="bar-actions">
+            <button id="preset-btn" class="preset-btn" type="button" aria-label="分屏档位" title="分屏档位">9 路</button>
+            <button id="fill-btn" class="preset-btn" type="button" aria-label="画面填充方式" title="画面填充方式">铺满</button>
             <button id="update" class="icon-button" type="button" aria-label="检查更新" title="检查更新">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M5 17v2h14v-2"/></svg>
             </button>
@@ -101,6 +103,16 @@
         </header>
         <div id="panel-status" class="notice hidden" role="status"></div>
         <div id="panel-body" class="sheet-list"></div>
+      </section>
+    </div>
+
+    <div id="preset-sheet" class="sheet hidden" role="presentation">
+      <section class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="preset-title">
+        <header class="sheet-head">
+          <h2 id="preset-title">分屏档位</h2>
+          <button id="preset-close" class="sheet-close" type="button">关闭</button>
+        </header>
+        <div id="preset-list" class="preset-list"></div>
       </section>
     </div>
 
