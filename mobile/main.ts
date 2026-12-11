@@ -2048,6 +2048,7 @@ async function installPendingUpdate() {
     );
     const path = await invoke('mobile_download_update', {
       url: pendingUpdate.apkUrl,
+      pagesUrl: pendingUpdate.pagesUrl || null,
       fallbackUrl: pendingUpdate.githubUrl || null,
       expectedSha256: pendingUpdate.sha256 || null,
     });

@@ -619,16 +619,22 @@ fn set_android_orientation(landscape: bool) -> Result<()> {
 /// 公开分享码是 URL 的一部分，不是凭证。
 const SITE_HOST: &str = "fcbox-apk-center.app.workbuddy.host";
 const SITE_SHARECODE: &str = "53XWPMSNJ2";
+/// GitHub Pages 备用镜像（同一仓库的 Pages 站点），主站快照未发布时兜底。
+const PAGES_BASE: &str = "https://chuyl666.github.io/fcbox-download";
+const PAGES_HOST: &str = "chuyl666.github.io";
 fn site_url(name: &str) -> String {
     format!("https://{SITE_HOST}/gh/{name}?sharecode={SITE_SHARECODE}")
 }
-/// 下载源只允许 GitHub 直链或家庭下载站镜像，避免被当成任意文件下载器。
+fn pages_url(name: &str) -> String {
+    format!("{PAGES_BASE}/gh/{name}")
+}
+/// 下载源只允许 GitHub 直链、家庭下载站镜像或 Pages 备用镜像，避免被当成任意文件下载器。
 fn trusted_update_url(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else { return false };
     parsed.scheme() == "https"
         && matches!(
             parsed.host_str(),
-            Some("github.com" | SITE_HOST)
+            Some("github.com" | SITE_HOST | PAGES_HOST)
         )
 }
 
@@ -670,6 +676,7 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
                 version: current.to_owned(),
                 notes: String::new(),
                 apk_url: None,
+                pages_url: None,
                 github_url: None,
                 size: None,
                 sha256: None,
@@ -679,11 +686,17 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
         if !trusted_update_url(&github_url) {
             continue;
         }
+        let asset_name = value["assetName"].as_str().unwrap_or("").to_owned();
         let mirror_url = value["mirrorUrl"]
             .as_str()
             .filter(|url| trusted_update_url(url))
             .map(str::to_owned)
-            .unwrap_or_else(|| site_url(value["assetName"].as_str().unwrap_or("")));
+            .unwrap_or_else(|| site_url(&asset_name));
+        let pages_url = value["mirrorPagesUrl"]
+            .as_str()
+            .filter(|url| trusted_update_url(url))
+            .map(str::to_owned)
+            .unwrap_or_else(|| pages_url(&asset_name));
         return Some(UpdateInfo {
             has_update: true,
             version: format!("{}.{}.{}", version.0, version.1, version.2),
@@ -695,6 +708,7 @@ async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<Upda
                 .take(600)
                 .collect(),
             apk_url: Some(mirror_url),
+            pages_url: Some(pages_url),
             github_url: Some(github_url),
             size: value["size"].as_u64(),
             sha256: value["sha256"].as_str().map(str::to_owned),
@@ -710,6 +724,8 @@ struct UpdateInfo {
     version: String,
     notes: String,
     apk_url: Option<String>,
+    /// Pages 备用镜像：主站快照未发布、镜像 404 时的中间回退源。
+    pages_url: Option<String>,
     /// 备用下载源：主源（下载站镜像）受阻时回退到 GitHub 直链。
     github_url: Option<String>,
     size: Option<u64>,
@@ -765,7 +781,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
         .await
         .map_err(|error| AppError::new("updateCheck", format!("更新数据无法解析：{error}"), true))?;
     let current_version = parse_version(&current).unwrap_or((0, 0, 0));
-    let mut best: Option<((u64, u64, u64), String, String, String, String, u64, Option<String>)> = None;
+    let mut best: Option<((u64, u64, u64), String, String, String, String, String, u64, Option<String>)> = None;
     for release in releases {
         if release["draft"].as_bool().unwrap_or(false) {
             continue;
@@ -798,14 +814,16 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
                 .as_str()
                 .and_then(|digest| digest.strip_prefix("sha256:"))
                 .map(str::to_owned);
-            // 主源走下载站镜像（国内更快），GitHub 直链留作备用回退。
+            // 主源走下载站镜像（国内更快），Pages 备用镜像居中，GitHub 直链兜底。
             let mirror_url = site_url(name);
+            let pages_url = pages_url(name);
             if best.as_ref().is_none_or(|entry| version > entry.0) {
                 best = Some((
                     version,
                     format!("{}.{}.{}", version.0, version.1, version.2),
                     notes.clone(),
                     mirror_url,
+                    pages_url,
                     github_url.to_owned(),
                     size,
                     sha256,
@@ -813,12 +831,13 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
             }
         }
     }
-    if let Some((_, version, notes, apk_url, github_url, size, sha256)) = best {
+    if let Some((_, version, notes, apk_url, pages_url, github_url, size, sha256)) = best {
         Ok(UpdateInfo {
             has_update: true,
             version,
             notes,
             apk_url: Some(apk_url),
+            pages_url: Some(pages_url),
             github_url: Some(github_url),
             size: Some(size),
             sha256,
@@ -829,6 +848,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
             version: current,
             notes: String::new(),
             apk_url: None,
+            pages_url: None,
             github_url: None,
             size: None,
             sha256: None,
@@ -877,12 +897,13 @@ async fn fetch_update_bytes(
     Ok(collected)
 }
 
-/// 下载 APK 到应用缓存目录。主源为下载站镜像（国内更快），受阻时自动回退 GitHub 直链；
-/// 下载源只允许这两类受信任的 HTTPS 地址。
+/// 下载 APK 到应用缓存目录。回退顺序：下载站镜像 → Pages 备用镜像 → GitHub 直链；
+/// 下载源只允许受信任的 HTTPS 地址。
 #[tauri::command]
 async fn mobile_download_update(
     app: tauri::AppHandle,
     url: String,
+    pages_url: Option<String>,
     fallback_url: Option<String>,
     expected_sha256: Option<String>,
 ) -> Result<String> {
@@ -895,8 +916,16 @@ async fn mobile_download_update(
         .build()
         .map_err(|error| AppError::new("updateDownload", format!("下载失败：{error}"), true))?;
     let mut sources = vec![url.clone()];
-    if let Some(fallback) = fallback_url.filter(|u| trusted_update_url(u) && u != &url) {
-        sources.push(fallback);
+    let mut push_source = |candidate: &str, sources: &mut Vec<String>| {
+        if trusted_update_url(candidate) && !sources.iter().any(|existing| existing == candidate) {
+            sources.push(candidate.to_owned());
+        }
+    };
+    if let Some(pages) = pages_url.as_deref() {
+        push_source(pages, &mut sources);
+    }
+    if let Some(fallback) = fallback_url.as_deref() {
+        push_source(fallback, &mut sources);
     }
     let mut failure: Option<AppError> = None;
     let mut bytes: Option<Vec<u8>> = None;
