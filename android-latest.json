@@ -1,0 +1,9 @@
+{
+  "version": "1.3.29",
+  "notes": "检查更新改读轻量版本清单，比 GitHub 接口快且不受限额影响；单路放大页底部控制条通屏不留黑边；清单补齐别人单台共享的插座与摄像头；进入 App 自动检查更新并弹窗。",
+  "assetName": "mijia-android-1.3.29-arm64.apk",
+  "mirrorUrl": "https://fcbox-apk-center.app.workbuddy.host/gh/mijia-android-1.3.29-arm64.apk?sharecode=53XWPMSNJ2",
+  "githubUrl": "https://github.com/chuYL666/mijia-win/releases/download/android-v1.3.29/mijia-android-1.3.29-arm64.apk",
+  "size": 12948320,
+  "sha256": "1f775de1edf302ba7c30d0d3e55378146ec89bf4239aa0460edaab113cd21589"
+}

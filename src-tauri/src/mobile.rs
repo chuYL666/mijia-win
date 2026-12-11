@@ -632,6 +632,77 @@ fn trusted_update_url(url: &str) -> bool {
         )
 }
 
+/// 版本清单：一个几百字节的 JSON，走 raw CDN / 码云裸文件，比 GitHub Release 接口快得多，
+/// 也不会被 api.github.com 每小时 60 次的匿名限额卡住。清单拉不到才退回 Release 接口。
+const MANIFEST_URLS: [&str; 2] = [
+    "https://raw.githubusercontent.com/chuYL666/mijia-win/main/android-latest.json",
+    "https://gitee.com/CHUYONGLIN/mihome-wins/raw/main/android-latest.json",
+];
+
+/// 读清单判断有没有新版本。返回 None 表示所有清单源都不可用，交给 Release 接口兜底。
+async fn manifest_update(client: &reqwest::Client, current: &str) -> Option<UpdateInfo> {
+    let current_version = parse_version(current).unwrap_or((0, 0, 0));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    for base in MANIFEST_URLS {
+        // 加时间戳避开 CDN 缓存，刚发的新版本能立刻看到。
+        let url = format!("{base}?t={stamp}");
+        let Ok(response) = client.get(&url).send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(value) = response.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(version_text) = value["version"].as_str() else {
+            continue;
+        };
+        let Some(version) = parse_version(version_text) else {
+            continue;
+        };
+        if version <= current_version {
+            return Some(UpdateInfo {
+                has_update: false,
+                version: current.to_owned(),
+                notes: String::new(),
+                apk_url: None,
+                github_url: None,
+                size: None,
+                sha256: None,
+            });
+        }
+        let github_url = value["githubUrl"].as_str().unwrap_or("").to_owned();
+        if !trusted_update_url(&github_url) {
+            continue;
+        }
+        let mirror_url = value["mirrorUrl"]
+            .as_str()
+            .filter(|url| trusted_update_url(url))
+            .map(str::to_owned)
+            .unwrap_or_else(|| site_url(value["assetName"].as_str().unwrap_or("")));
+        return Some(UpdateInfo {
+            has_update: true,
+            version: format!("{}.{}.{}", version.0, version.1, version.2),
+            notes: value["notes"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(600)
+                .collect(),
+            apk_url: Some(mirror_url),
+            github_url: Some(github_url),
+            size: value["size"].as_u64(),
+            sha256: value["sha256"].as_str().map(str::to_owned),
+        });
+    }
+    None
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateInfo {
@@ -672,6 +743,10 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
         .user_agent("mijia-monitor-android")
         .build()
         .map_err(|error| AppError::new("updateCheck", format!("检查更新失败：{error}"), true))?;
+    // 先读轻量清单：快，也不吃 GitHub 接口的匿名限额。
+    if let Some(info) = manifest_update(&client, &current).await {
+        return Ok(info);
+    }
     let response = client
         .get("https://api.github.com/repos/chuYL666/mijia-win/releases?per_page=30")
         .header("Accept", "application/vnd.github+json")
