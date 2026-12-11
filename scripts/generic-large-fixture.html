@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><title>大卡片通用适配预览（稳妥版）</title>
+<style>
+body{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:0;background:#f4f5f7}
+.intro{max-width:520px;margin:12px auto 4px;padding:10px 14px;background:#fff8e6;border:1px solid #f0c674;border-radius:8px;color:#6b4e00;font-size:12px;line-height:1.6}
+.bind-legend{max-width:520px;margin:10px auto 24px;padding:10px 14px;background:#fff;border:1px solid #dfe3e8;border-radius:8px;font-size:11px;line-height:1.8;color:#2e7d32}
+.bind-legend b{display:block;margin-bottom:4px;color:#1b5e20;font-size:12px}
+.bind-legend div{white-space:normal}
+</style></head>
+<body>
+<div class="intro"><b>通用大卡片适配（品类范围对齐 · 7 类）</b><br>放行 7 类：插座 / 取暖器 / 艾灸 / 电饭煲 / 电动牙刷 / <b>路由器</b> / <b>故事机</b>。每个控件标注了<b>真实 spec 绑定的 siid:piid 属性</b>；卡上数值为示例，真机运行时由云端实拉（拉不到则显示"—"，不会崩）。<b>路由器</b>只显示联网设备 / 上下行速度，屏蔽指示灯电源与亮度；<b>故事机</b>显示音量调节与播放状态读数（灯光开关意义低，已省略）。摄像头（核心是实时画面，卡片控件语义不清）与体重秤（无可读属性，体重已在卡片单独读数）保持剔除。</div>
+<div id="app"><main class="home-screen"><div class="home-content" style="max-width:520px"></div></main></div>
+<script type="module" src="./generic-large-fixture.ts"></script></body></html>

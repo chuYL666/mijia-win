@@ -18,6 +18,8 @@ export interface LocalPreferences {
   monitor?: {enabled:boolean;excludedDeviceIds:string[]};
   cameraPrimaryLenses?:Record<string,number>;
   sceneShortcuts?:Record<string,SceneShortcutLayout>;
+  /** 数据看板温度/湿度的来源设备；为空时自动接入温湿度计。 */
+  climateDeviceId?:string;
 }
 export type PreferenceChange =
   | {operation:'setCardSize';roomId:string;did:string;size:CardSize}
@@ -29,6 +31,7 @@ export type PreferenceChange =
   | { operation: 'setMonitorExcluded'; did:string; excluded:boolean }
   | { operation: 'setHidden' | 'setHomeHidden'; did: string; hidden: boolean }
   | { operation: 'setOrder'; roomId: string; deviceIds: string[] }
+  | { operation: 'setClimateDevice'; did: string | null }
   | { operation: 'resetOrder' };
 
 function own<T>(values: Record<string,T> | undefined, key: string): T | undefined {
@@ -66,6 +69,12 @@ export function projectPreferences(view: LocalPreferences, change: PreferenceCha
     case 'setHidden': return { ...view, hiddenDeviceIds: change.hidden ? [...new Set([...view.hiddenDeviceIds, change.did])] : view.hiddenDeviceIds.filter(id => id !== change.did) };
     case 'setHomeHidden': return { ...view, homeHiddenDeviceIds: change.hidden ? [...new Set([...(view.homeHiddenDeviceIds ?? []), change.did])] : (view.homeHiddenDeviceIds ?? []).filter(id => id !== change.did) };
     case 'setOrder': return { ...view, roomOrders: { ...view.roomOrders, [change.roomId]: [...change.deviceIds] } };
+    case 'setClimateDevice': {
+      if (change.did) return { ...view, climateDeviceId: change.did };
+      const next = { ...view };
+      delete next.climateDeviceId;
+      return next;
+    }
     case 'resetOrder': return { ...view, roomOrders: {} };
   }
 }

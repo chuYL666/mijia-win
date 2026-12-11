@@ -579,15 +579,32 @@ body.theater-on { overflow: hidden; }
   gap: 10px;
   z-index: 4;
 }
+/* 放大后底部操作区不再做成悬浮胶囊：和底部 tab 栏一样左右通到屏幕边，
+   不留黑色侧边，按钮在整行里均分，手指也好按。 */
 .tile.expanded .acts {
   position: static;
   flex: none;
-  margin: 8px 12px 12px;
-  padding: 8px 10px;
-  border-radius: 16px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 0;
   background: var(--md-surface-container-high);
   box-shadow: none;
+  gap: 0;
 }
+.tile.expanded .acts .tool-row {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tile.expanded .acts .tool,
+.tile.expanded .acts .act {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  padding: 0 4px;
+}
+.tile.expanded .acts .tool.hd { min-width: 0; }
 .tile.expanded .pad {
   position: static;
   justify-self: end;

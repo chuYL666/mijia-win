@@ -3,7 +3,7 @@
 //! 只开放登录、家庭/摄像头清单和监控墙本身；桌面端的卡片、MCP、更新、
 //! 回放与对讲都不在这里注册。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -101,13 +101,45 @@ impl MobileState {
         home_id: &str,
         did: &str,
     ) -> Result<Device> {
-        let home = self.home(home_id, cloud).await?;
-        let devices = cloud.devices(&home).await?;
-        devices
-            .into_iter()
-            .find(|device| device.did == did)
-            .ok_or_else(|| AppError::invalid("设备不在当前家庭。"))
+        // 先在当前家庭里找；找不到再到账号级单台共享设备目录里找（别人只共享一台、
+        // 没共享整套家庭时，这类设备不在任何家庭列表里）。
+        if let Ok(home) = self.home(home_id, cloud).await {
+            if let Some(device) = cloud.devices(&home).await?.into_iter().find(|d| d.did == did) {
+                return Ok(device);
+            }
+        }
+        if let Ok(shared) = cloud.separated_devices().await {
+            if let Some((_, device)) = shared.into_iter().find(|(_, d)| d.did == did) {
+                return Ok(device);
+            }
+        }
+        Err(AppError::invalid("设备不在当前家庭或共享清单里。"))
     }
+}
+
+/// 聚合当前家庭设备与账号级单台共享设备，按 did 去重。
+/// 与桌面端 household_catalog 一致：别人只共享一台、没共享整套家庭的插座/摄像头
+/// 也会出现在移动端看板与清单里。
+async fn devices_with_shared(
+    cloud: &Arc<Cloud>,
+    home: &Home,
+    cameras_only: bool,
+) -> Result<Vec<Device>> {
+    let mut devices = if cameras_only {
+        cloud.monitor_devices(home).await?
+    } else {
+        cloud.home_devices(home).await?
+    };
+    let mut seen: HashSet<String> = devices.iter().map(|d| d.did.clone()).collect();
+    // 共享设备目录拉取失败只少这一块，不影响自己家庭的设备。
+    if let Ok(shared) = cloud.separated_devices().await {
+        for (_, device) in shared {
+            if seen.insert(device.did.clone()) {
+                devices.push(device);
+            }
+        }
+    }
+    Ok(devices)
 }
 
 #[tauri::command]
@@ -583,6 +615,23 @@ fn set_android_orientation(landscape: bool) -> Result<()> {
     Ok(())
 }
 
+/// 家庭下载站镜像：按发布包名镜像每一个 Release 附件，国内通常比 GitHub 附件 CDN 快。
+/// 公开分享码是 URL 的一部分，不是凭证。
+const SITE_HOST: &str = "fcbox-apk-center.app.workbuddy.host";
+const SITE_SHARECODE: &str = "53XWPMSNJ2";
+fn site_url(name: &str) -> String {
+    format!("https://{SITE_HOST}/gh/{name}?sharecode={SITE_SHARECODE}")
+}
+/// 下载源只允许 GitHub 直链或家庭下载站镜像，避免被当成任意文件下载器。
+fn trusted_update_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    parsed.scheme() == "https"
+        && matches!(
+            parsed.host_str(),
+            Some("github.com" | SITE_HOST)
+        )
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateInfo {
@@ -590,6 +639,8 @@ struct UpdateInfo {
     version: String,
     notes: String,
     apk_url: Option<String>,
+    /// 备用下载源：主源（下载站镜像）受阻时回退到 GitHub 直链。
+    github_url: Option<String>,
     size: Option<u64>,
     sha256: Option<String>,
 }
@@ -639,7 +690,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
         .await
         .map_err(|error| AppError::new("updateCheck", format!("更新数据无法解析：{error}"), true))?;
     let current_version = parse_version(&current).unwrap_or((0, 0, 0));
-    let mut best: Option<((u64, u64, u64), String, String, String, u64, Option<String>)> = None;
+    let mut best: Option<((u64, u64, u64), String, String, String, String, u64, Option<String>)> = None;
     for release in releases {
         if release["draft"].as_bool().unwrap_or(false) {
             continue;
@@ -664,7 +715,7 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
             if version <= current_version {
                 continue;
             }
-            let Some(url) = asset["browser_download_url"].as_str() else {
+            let Some(github_url) = asset["browser_download_url"].as_str() else {
                 continue;
             };
             let size = asset["size"].as_u64().unwrap_or(0);
@@ -672,24 +723,28 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
                 .as_str()
                 .and_then(|digest| digest.strip_prefix("sha256:"))
                 .map(str::to_owned);
+            // 主源走下载站镜像（国内更快），GitHub 直链留作备用回退。
+            let mirror_url = site_url(name);
             if best.as_ref().is_none_or(|entry| version > entry.0) {
                 best = Some((
                     version,
                     format!("{}.{}.{}", version.0, version.1, version.2),
                     notes.clone(),
-                    url.to_owned(),
+                    mirror_url,
+                    github_url.to_owned(),
                     size,
                     sha256,
                 ));
             }
         }
     }
-    if let Some((_, version, notes, apk_url, size, sha256)) = best {
+    if let Some((_, version, notes, apk_url, github_url, size, sha256)) = best {
         Ok(UpdateInfo {
             has_update: true,
             version,
             notes,
             apk_url: Some(apk_url),
+            github_url: Some(github_url),
             size: Some(size),
             sha256,
         })
@@ -699,33 +754,19 @@ async fn mobile_check_update(current: String) -> Result<UpdateInfo> {
             version: current,
             notes: String::new(),
             apk_url: None,
+            github_url: None,
             size: None,
             sha256: None,
         })
     }
 }
 
-/// 下载 APK 到应用缓存目录；只允许 GitHub 的 HTTPS 地址，避免被当成任意文件下载器。
-#[tauri::command]
-async fn mobile_download_update(
-    app: tauri::AppHandle,
-    url: String,
-    expected_sha256: Option<String>,
-) -> Result<String> {
-    let parsed = reqwest::Url::parse(&url)
-        .map_err(|_| AppError::new("updateDownload", "更新地址无效。", true))?;
-    if parsed.scheme() != "https" || parsed.host_str() != Some("github.com") {
-        return Err(AppError::new(
-            "updateDownload",
-            "更新地址不是受信任的 GitHub 地址。",
-            true,
-        ));
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .user_agent("mijia-monitor-android")
-        .build()
-        .map_err(|error| AppError::new("updateDownload", format!("下载失败：{error}"), true))?;
+/// 从单个源流式下载安装包并上报进度；HTTP 错误或流中断都返回错误，由调用方换源。
+async fn fetch_update_bytes(
+    client: &reqwest::Client,
+    app: &tauri::AppHandle,
+    url: &str,
+) -> Result<Vec<u8>> {
     let response = client
         .get(url)
         .send()
@@ -758,14 +799,53 @@ async fn mobile_download_update(
             serde_json::json!({ "downloaded": downloaded, "total": total, "percent": percent }),
         );
     }
-    let bytes = collected;
-    if bytes.len() < 1_000_000 {
-        return Err(AppError::new(
-            "updateDownload",
-            "下载到的安装包不完整。",
-            true,
-        ));
+    Ok(collected)
+}
+
+/// 下载 APK 到应用缓存目录。主源为下载站镜像（国内更快），受阻时自动回退 GitHub 直链；
+/// 下载源只允许这两类受信任的 HTTPS 地址。
+#[tauri::command]
+async fn mobile_download_update(
+    app: tauri::AppHandle,
+    url: String,
+    fallback_url: Option<String>,
+    expected_sha256: Option<String>,
+) -> Result<String> {
+    if !trusted_update_url(&url) {
+        return Err(AppError::new("updateDownload", "更新地址不受信任。", true));
     }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .user_agent("mijia-monitor-android")
+        .build()
+        .map_err(|error| AppError::new("updateDownload", format!("下载失败：{error}"), true))?;
+    let mut sources = vec![url.clone()];
+    if let Some(fallback) = fallback_url.filter(|u| trusted_update_url(u) && u != &url) {
+        sources.push(fallback);
+    }
+    let mut failure: Option<AppError> = None;
+    let mut bytes: Option<Vec<u8>> = None;
+    for (index, source) in sources.iter().enumerate() {
+        if index > 0 {
+            let _ = app.emit(
+                "mobile-update-progress",
+                serde_json::json!({ "downloaded": 0, "total": 0, "percent": 0, "message": "主源下载受阻，正在切换备用源…" }),
+            );
+        }
+        match fetch_update_bytes(&client, &app, source).await {
+            Ok(data) if data.len() >= 1_000_000 => {
+                bytes = Some(data);
+                break;
+            }
+            Ok(_) => {
+                failure.get_or_insert_with(|| AppError::new("updateDownload", "下载到的安装包不完整。", true));
+            }
+            Err(error) => {
+                failure = Some(error);
+            }
+        }
+    }
+    let bytes = bytes.ok_or_else(|| failure.unwrap_or_else(|| AppError::new("updateDownload", "下载失败，请检查网络后重试。", true)))?;
     if let Some(expected) = expected_sha256.filter(|value| !value.trim().is_empty()) {
         let actual = format!(
             "{:x}",
@@ -1068,7 +1148,7 @@ async fn mobile_devices(
 ) -> Result<Vec<Device>> {
     let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
-    Ok(cloud.devices(&home).await?)
+    Ok(devices_with_shared(&cloud, &home, false).await?)
 }
 
 /// 设备控制面板：按公开 MIoT 描述拼出服务/属性目录，并回读当前值。
@@ -1223,7 +1303,7 @@ async fn mobile_shortcuts(
     let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
     // 一次拿全量设备清单，避免每台设备都重新拉一遍家庭下的设备列表。
-    let all = cloud.devices(&home).await?;
+    let all = devices_with_shared(&cloud, &home, false).await?;
     let mut targets = Vec::new();
     for did in dids {
         if let Some(device) = all.iter().find(|device| device.did == did) {
@@ -1257,7 +1337,7 @@ async fn mobile_cameras(
 ) -> Result<Vec<Device>> {
     let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
-    let mut devices = cloud.monitor_devices(&home).await?;
+    let mut devices = devices_with_shared(&cloud, &home, true).await?;
     devices.retain(crate::monitor::eligible);
     Ok(devices)
 }
@@ -1271,7 +1351,7 @@ async fn mobile_monitor_create(
 ) -> Result<String> {
     let cloud = state.cloud().await?;
     let home = state.home(&home_id, &cloud).await?;
-    let all = cloud.monitor_devices(&home).await?;
+    let all = devices_with_shared(&cloud, &home, true).await?;
     let mut devices = Vec::new();
     for did in &dids {
         let device = all

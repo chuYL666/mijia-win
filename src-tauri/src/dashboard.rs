@@ -87,6 +87,10 @@ pub struct History {
     pub fetched_at: u64,
     pub temperature: Vec<Sample>,
     pub humidity: Vec<Sample>,
+    /// 温度/湿度实际取自哪台设备，看板卡片据此标注来源。
+    pub climate_device: Option<String>,
+    /// 这份冷热数据是用户手动指定的，还是自动挑的温湿度计。
+    pub climate_manual: bool,
     /// 近 14 天全屋每日用水量（升），用来画柱状趋势。
     pub water: Vec<Sample>,
     /// 当日用水量（升），多台用水设备求和。
@@ -396,6 +400,27 @@ fn metric_hint(metric: Metric, device: &Device) -> bool {
     hints.iter().any(|hint| text.contains(hint))
 }
 
+/// 判定「温湿度计」：只看型号/类型里的传感器线索，不做面板猜测。
+/// 手动指定为空时，看板就自动接入这类设备作为室内冷热来源。
+fn climate_sensor(device: &Device) -> bool {
+    let text = format!(
+        "{} {}",
+        device.model.to_ascii_lowercase(),
+        device.spec_type.as_deref().unwrap_or("").to_ascii_lowercase()
+    );
+    const HINTS: [&str; 8] = [
+        "sensor_ht",
+        "sensor-ht",
+        "temp-humidity",
+        "temphum",
+        "hygro",
+        "thermo",
+        "weather",
+        ":sensor:",
+    ];
+    HINTS.iter().any(|hint| text.contains(hint))
+}
+
 /// 带电量计量的设备类型，用来把插座/计量开关排到用电统计的候选前面。
 fn energy_hint(device: &Device) -> bool {
     let text = format!(
@@ -454,6 +479,33 @@ async fn current(cloud: &Cloud, panel: &DevicePanel, property: &Property) -> Opt
     })
 }
 
+/// 读一台设备某个指标的历史：面板 → 属性 → 云端时序，空则退回当前读数。
+/// 返回 `None` 表示这台设备压根没有该属性（不占候选名额）。
+async fn metric_points(
+    cloud: &Cloud,
+    specs: &SpecRepository,
+    cache: &mut HashMap<String, Option<DevicePanel>>,
+    device: &Device,
+    owner: &str,
+    metric: Metric,
+    start: u64,
+    end: u64,
+) -> Option<Vec<Sample>> {
+    let panel = panel_for(specs, cache, device).await?;
+    let property = property(metric, &panel)?;
+    let key = format!("{}.{}", property.siid, property.piid);
+    let mut points = read(cloud, device, owner, &key, start, end).await;
+    if points.is_empty() {
+        points = summary(cloud, device, owner, metric, start, end).await;
+    }
+    if points.is_empty() {
+        if let Some(sample) = current(cloud, &panel, property).await {
+            points.push(sample);
+        }
+    }
+    Some(points)
+}
+
 fn local_midnight(day: chrono::NaiveDate) -> u64 {
     Local
         .from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
@@ -463,12 +515,14 @@ fn local_midnight(day: chrono::NaiveDate) -> u64 {
 }
 
 /// `hours` 由调用方限制在合理范围内；这里再夹一次，避免拼出超范围查询。
+/// `source` 是用户在设置里手动指定的温湿度来源设备；为空时自动接入温湿度计。
 pub async fn load(
     cloud: &Cloud,
     specs: &SpecRepository,
     devices: &[Device],
     owner: &str,
     hours: u32,
+    source: Option<&str>,
 ) -> Result<History> {
     let end = epoch_secs();
     let hours = hours.clamp(1, 24 * 7) as u64;
@@ -490,7 +544,33 @@ pub async fn load(
     // 面板按设备缓存：同一台设备被多个指标用到时只拉一次。
     let mut cache: HashMap<String, Option<DevicePanel>> = HashMap::new();
 
+    // 冷热来源：手动指定的优先；没指定就自动接入温湿度计（优先在线那台）。
+    let manual = source.and_then(|did| devices.iter().find(|device| device.did == did));
+    let climate = manual.or_else(|| {
+        pool.iter()
+            .copied()
+            .find(|device| climate_sensor(device) && device.online)
+            .or_else(|| pool.iter().copied().find(|device| climate_sensor(device)))
+    });
+    history.climate_manual = manual.is_some();
+
     for metric in Metric::ALL {
+        // 冷热指标固定只认这一台，温度与湿度绑定同一设备，避免一冷一湿来自两台机器。
+        if let Some(device) = climate {
+            if matches!(metric, Metric::Temperature | Metric::Humidity) {
+                if let Some(points) = metric_points(
+                    cloud, specs, &mut cache, device, owner, metric, start, end,
+                )
+                .await
+                {
+                    if !points.is_empty() {
+                        *history.slot(metric) = points;
+                        history.climate_device = Some(device.name.clone());
+                        continue;
+                    }
+                }
+            }
+        }
         // 候选按「像不像这类设备」排序，但每台都要真的在面板里找到属性才算数。
         let mut candidates = pool.clone();
         candidates.sort_by_key(|device| (!metric_hint(metric, device), hint_rank(device)));
@@ -500,28 +580,21 @@ pub async fn load(
             if tried >= MAX_TRIES {
                 break;
             }
-            let Some(panel) = panel_for(specs, &mut cache, device).await else {
-                continue;
-            };
-            let Some(property) = property(metric, &panel) else {
+            let Some(points) = metric_points(
+                cloud, specs, &mut cache, device, owner, metric, start, end,
+            )
+            .await
+            else {
                 continue;
             };
             tried += 1;
-            let key = format!("{}.{}", property.siid, property.piid);
-            let mut points = read(cloud, device, owner, &key, start, end).await;
-            if points.is_empty() {
-                points = summary(cloud, device, owner, metric, start, end).await;
-            }
-            // 没有历史就补一次当前读数，别让卡片一直显示「--」。
-            if points.is_empty() {
-                if let Some(sample) = current(cloud, &panel, property).await {
-                    points.push(sample);
-                }
-            }
             if points.is_empty() {
                 continue;
             }
             *history.slot(metric) = points;
+            if history.climate_device.is_none() {
+                history.climate_device = Some(device.name.clone());
+            }
             filled = true;
             break;
         }

@@ -36,6 +36,8 @@ mod ir_remote_state;
 mod monitor_state;
 #[path = "state_monitor_catalog.rs"]
 mod monitor_catalog_state;
+#[path = "state_household_catalog.rs"]
+mod household_catalog_state;
 #[path = "state_vacuum.rs"]
 mod vacuum_state;
 
@@ -96,6 +98,12 @@ pub(crate) struct Inner {
     pub(crate) selected: Option<String>,
     pub(crate) homes: Vec<Home>,
     pub(crate) devices: Vec<Device>,
+    /// 账号级设备目录里「非当前家庭」的设备（别人共享给我的家庭）。
+    /// 只用于按 did 找到设备并解析它自己的家庭上下文，不参与当前家庭的
+    /// 排序、看板聚合和卡片布局。
+    pub(crate) shared_devices: Vec<Device>,
+    /// 账号下可以控制的家庭 id（含我的家庭与共享家庭），供 check 放行。
+    pub(crate) shared_homes: Vec<String>,
     panels: HashMap<String, DevicePanel>,
     panel_updated_at: HashMap<String, u64>,
     state_revision: u64,
@@ -139,9 +147,10 @@ impl Inner {
             &context.cloud,
             &context.device,
         )?;
-        if !self.devices.iter().any(|d| {
-            d.did == context.device.did && d.firmware_version == context.device.firmware_version
-        }) {
+        if !self
+            .find_device(&context.device.did)
+            .is_some_and(|d| d.firmware_version == context.device.firmware_version)
+        {
             return Err(AppError::stale());
         }
         Ok(())
@@ -159,6 +168,8 @@ impl Inner {
         self.generation += 1;
         self.selected = None;
         self.devices.clear();
+        self.shared_devices.clear();
+        self.shared_homes.clear();
         self.panels.clear();
         self.panel_updated_at.clear();
     }
@@ -173,42 +184,45 @@ impl Inner {
         if !self.authenticated() {
             return Err(AppError::auth());
         }
-        if self.generation != generation || self.selected.as_deref() != Some(home) {
+        // 当前选中的家庭，或账号下任一家庭（共享家庭里的设备也要能读能写）。
+        let home_known = self.selected.as_deref() == Some(home)
+            || self.shared_homes.iter().any(|id| id == home);
+        if self.generation != generation || !home_known {
             Err(AppError::stale())
         } else {
             Ok(())
         }
     }
+    /// 按 did 找设备：当前家庭优先，找不到再落到共享设备。
+    /// 共享家庭里的设备没有自己的面板缓存，所以这里只返回设备本身。
+    pub(crate) fn find_device(&self, did: &str) -> Option<Device> {
+        self.devices
+            .iter()
+            .find(|device| device.did == did)
+            .or_else(|| self.shared_devices.iter().find(|device| device.did == did))
+            .cloned()
+    }
     fn check_panel(&self, home: &str, generation: u64, panel: &DevicePanel) -> Result<()> {
         self.check(home, generation)?;
         let current = self
-            .devices
-            .iter()
-            .find(|device| device.did == panel.did)
+            .find_device(&panel.did)
             .ok_or_else(AppError::stale)?;
-        if !panel_context_matches(current, panel) {
+        if !panel_context_matches(&current, panel) {
             return Err(AppError::stale());
         }
         Ok(())
     }
     fn check_control(&self, home: &str, generation: u64, panel: &DevicePanel) -> Result<()> {
         self.check_panel(home, generation, panel)?;
-        if self
-            .devices
-            .iter()
-            .any(|device| device.did == panel.did && device.shared_read_only)
-        {
+        let device = self.find_device(&panel.did).ok_or_else(AppError::stale)?;
+        if device.shared_read_only {
             return Err(AppError::new(
                 "permissionDenied",
                 "此共享设备只有查看权限。",
                 false,
             ));
         }
-        if self
-            .devices
-            .iter()
-            .any(|device| device.did == panel.did && !device.online)
-        {
+        if !device.online {
             return Err(AppError::new("offline", "设备离线，暂不能控制。", false));
         }
         Ok(())
@@ -227,9 +241,8 @@ impl Inner {
                 .cloud
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, cloud))
-            || !self.devices.iter().any(|current| {
-                current.did == device.did
-                    && current.model == device.model
+            || !self.find_device(&device.did).is_some_and(|current| {
+                current.model == device.model
                     && current.control_did() == device.control_did()
                     && current.split_route.is_none()
                     && current.unsupported_reason.is_none()
@@ -254,11 +267,9 @@ impl Inner {
         self.check_panel(&context.home_id, context.generation, &context.panel)?;
         if writing {
             let device = self
-                .devices
-                .iter()
-                .find(|device| device.did == context.device.did)
+                .find_device(&context.device.did)
                 .ok_or_else(AppError::stale)?;
-            if let Some(reason) = crate::light_settings::write_reason(device, &context.panel) {
+            if let Some(reason) = crate::light_settings::write_reason(&device, &context.panel) {
                 return Err(AppError::new("permissionDenied", reason, false));
             }
         }
@@ -367,6 +378,8 @@ impl AppState {
             selected: parent.selected.clone(),
             homes: parent.homes.clone(),
             devices: parent.devices.clone(),
+            shared_devices: parent.shared_devices.clone(),
+            shared_homes: parent.shared_homes.clone(),
             panels: if copy_panels {
                 parent.panels.clone()
             } else {
@@ -530,6 +543,8 @@ impl AppState {
                 selected: None,
                 homes: vec![],
                 devices: vec![],
+                shared_devices: vec![],
+                shared_homes: vec![],
                 panels: HashMap::new(),
                 panel_updated_at: HashMap::new(),
                 state_revision: 0,
@@ -842,6 +857,10 @@ impl AppState {
         let (cloud, home) = {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
+            // 刷新会重建当前家庭的设备表，只认选中的家庭，别被共享家庭的 id 顶掉。
+            if inner.selected.as_deref() != Some(home_id.as_str()) {
+                return Err(AppError::stale());
+            }
             (
                 inner.cloud.clone().unwrap(),
                 inner
@@ -875,10 +894,7 @@ impl AppState {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
             let device = inner
-                .devices
-                .iter()
-                .find(|d| d.did == did)
-                .cloned()
+                .find_device(&did)
                 .ok_or_else(AppError::stale)?;
             (
                 inner.cloud.as_ref().ok_or_else(AppError::auth)?.clone(),
@@ -916,9 +932,41 @@ impl AppState {
                 .find(|h| h.id == home_id)
                 .map(|h| h.owner_id.clone())
                 .ok_or_else(AppError::stale)?;
-            (cloud, inner.devices.clone(), owner)
+            // 共享设备也进看板统计，口径和自己家庭的设备保持一致；
+            // 对方只给了查看权限的设备由 dashboard::load 内部按 shared_read_only 排除。
+            let mut devices = inner.devices.clone();
+            for device in &inner.shared_devices {
+                if !devices.iter().any(|current| current.did == device.did) {
+                    devices.push(device.clone());
+                }
+            }
+            (cloud, devices, owner)
         };
-        let load = crate::dashboard::load(&cloud, &self.specs, &devices, &owner, hours);
+        let load = async {
+            // 设置里的「室内温湿度来源」；读不到就按自动（温湿度计）处理。
+            let scope =
+                PreferenceStore::scope(&cloud.credentials.user_id, &cloud.credentials.region);
+            let home = home_id.clone();
+            let climate = tokio::task::spawn_blocking(move || {
+                PreferenceStore::new()
+                    .ok()?
+                    .view(&scope, &home)
+                    .ok()?
+                    .climate_device_id
+            })
+            .await
+            .ok()
+            .flatten();
+            crate::dashboard::load(
+                &cloud,
+                &self.specs,
+                &devices,
+                &owner,
+                hours,
+                climate.as_deref(),
+            )
+            .await
+        };
         // 面板 + 历史 + 用电统计都是云端往返，留足 40 秒，别让首屏加载被误判超时。
         let result = tokio::time::timeout(Duration::from_secs(40), load)
             .await
@@ -962,10 +1010,7 @@ impl AppState {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
             let device = inner
-                .devices
-                .iter()
-                .find(|d| d.did == did)
-                .cloned()
+                .find_device(&did)
                 .ok_or_else(AppError::stale)?;
             (
                 inner.cloud.as_ref().ok_or_else(AppError::auth)?.clone(),
@@ -1089,10 +1134,7 @@ impl AppState {
         let inner = self.inner.lock().await;
         inner.check(&home_id, generation)?;
         let device = inner
-            .devices
-            .iter()
-            .find(|d| d.did == did)
-            .cloned()
+            .find_device(&did)
             .ok_or_else(AppError::stale)?;
         if !(crate::washer::supports_metadata(&device) || allow_dryer && crate::washer_command::live_program(&device))
             || device.split_route.is_some()
@@ -1467,10 +1509,7 @@ impl AppState {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
             let device = inner
-                .devices
-                .iter()
-                .find(|d| d.did == did)
-                .cloned()
+                .find_device(&did)
                 .ok_or_else(AppError::stale)?;
             crate::washer::query(&device)?;
             (
@@ -1486,9 +1525,8 @@ impl AppState {
             inner.check_light_modes_context(&home_id, generation, epoch, &cloud, &device)?;
             if inner.state_revision != revision
                 || !inner
-                    .devices
-                    .iter()
-                    .any(|d| d.did == device.did && d.firmware_version == device.firmware_version)
+                    .find_device(&device.did)
+                    .is_some_and(|d| d.firmware_version == device.firmware_version)
             {
                 return Err(AppError::stale());
             }
@@ -1624,10 +1662,7 @@ impl AppState {
         let inner = self.inner.lock().await;
         inner.check(home_id, generation)?;
         let device = inner
-            .devices
-            .iter()
-            .find(|d| d.did == did)
-            .cloned()
+            .find_device(did)
             .ok_or_else(|| AppError::invalid("设备不属于当前家庭。"))?;
         Ok((inner.cloud.clone().unwrap(), device))
     }
@@ -1761,10 +1796,7 @@ impl AppState {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
             let device = inner
-                .devices
-                .iter()
-                .find(|device| device.did == did)
-                .cloned()
+                .find_device(&did)
                 .ok_or_else(|| AppError::invalid("设备不属于当前家庭。"))?;
             crate::light_modes::validate_device(&device)?;
             let cloud = inner.cloud.as_ref().ok_or_else(AppError::auth)?.clone();
@@ -1807,10 +1839,7 @@ impl AppState {
             let inner = self.inner.lock().await;
             inner.check(&home_id, generation)?;
             let device = inner
-                .devices
-                .iter()
-                .find(|device| device.did == did)
-                .cloned()
+                .find_device(&did)
                 .ok_or_else(|| AppError::invalid("设备不属于当前家庭。"))?;
             crate::light_modes::validate_device(&device)?;
             (

@@ -96,6 +96,8 @@ export const api = {
   changeScalePending:(context:DeviceContext,change:import('./scale-history').ScaleRecordUpdate)=>
     withDeadline(call<void>('change_scale_pending',{...context,change}),25000,'操作超时，请稍后重试。'),
   monitorCatalog:(force=false)=>call<import('./monitor-catalog').MonitorCatalog>('monitor_catalog',{force}),
+  accountDevices:()=>call<import('./household-devices').HouseholdDevices[]>('account_devices'),
+  sharedSwitches:()=>call<import('./household-devices').SharedSwitch[]>('shared_switches'),
   changeMonitorSelection:(scope:string,homeId:string,did:string,excluded:boolean)=>call<import('./monitor-catalog').MonitorCatalog>('change_monitor_selection',{scope,homeId,did,excluded}),
   createMonitor:(c:import('./monitor').MonitorContext,dids:string[])=>c.allHomes?call<string>('create_monitor_all',{generation:c.generation,dids}):call<string>('create_monitor',{homeId:c.homeId,generation:c.generation,dids}),
   readMonitor:(c:import('./monitor').MonitorContext,viewerId:string)=>call<import('./monitor').MonitorRow[]>(c.allHomes?'read_monitor_all':'read_monitor',{homeId:c.homeId,generation:c.generation,viewerId}),

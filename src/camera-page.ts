@@ -39,6 +39,7 @@ import {cameraFillLightIcon} from './ui/camera-fill-light';
 import {cameraStatusIcon} from './ui/camera-status-icons';
 import {cameraOutlineIcon} from './ui/camera-outline-icons';
 import {cameraSoundIcon} from './ui/camera-sound-icons';
+import {attachCameraZoom,type CameraZoom} from './camera-zoom';
 import {showCameraMediaSaved,clearCameraMediaToast} from './ui/camera-media-toast';
 import {cameraTalkingStatus} from './ui/camera-talking-status';
 export {cameraPageEligible} from './camera-eligibility';
@@ -77,6 +78,7 @@ export class CameraPlayer{
  private talkGlyph=element('span','camera-talk-glyph');private speaking=false;
  private secondaryShot=tool('截图','camera',()=>{if(this.secondary)void this.snapshot(this.secondary.lensId);});private secondaryRecord=tool('开始录像','video',()=>{if(this.secondary)void this.toggleRecord(this.secondary.lensId);});
  private fullscreenButton=tool('全屏','fullscreen',()=>this.toggleLensFullscreen(this.viewport));
+ private zoom?:CameraZoom;
  private replayShot=tool('回看截图','camera',()=>{void this.snapshot();});private replaySound=tool('打开声音','volume-off',()=>{void this.toggleSound();});
  private replayRecord=tool('开始回看录像','video',()=>{void this.toggleRecord();});
  private replayFullscreen=tool('回看全屏','fullscreen',()=>this.toggleLensFullscreen(this.viewport));
@@ -108,6 +110,7 @@ export class CameraPlayer{
   mediaView(this.video).muted=true;this.video.autoplay=true;this.video.playsInline=true;this.video.setAttribute('aria-label','摄像机实时画面');
   this.retry.hidden=this.wake.hidden=true;this.overlay.append(this.dots,this.state,this.retry,this.wake);this.state.setAttribute('role','status');
   this.liveActions.append(this.powerButton,this.soundButton,this.qualityButton,this.fullscreenButton);this.viewport.append(this.video,this.overlay,this.liveActions);
+  this.zoom=attachCameraZoom(this.viewport,this.video);
   const page=element('section','device-page page-camera');page.dataset.presentationTemplate='camera';
   const backButton=tool('返回家庭','back',()=>{if(this.browser.closeAlbum())return;if(this.browserView!=='live'){void this.returnLive();}else this.back();});backButton.className='page-icon-button';
   this.talkGlyph.append(...this.talkButton.childNodes);this.talkButton.replaceChildren(this.talkGlyph);
@@ -352,7 +355,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
  update(context:DeviceContext,device:Device,data:CameraPageData={}):HTMLElement{
   // Overlap the feature download with independent panel/feature reads. No stream is opened here.
   if(!sameContext(this.context,context))void loadVideoEngine().catch(()=>{});
-  const changed=!sameContext(this.context,context);if(changed){this.selectedLens=0;this.lensPreferenceKey='';++this.lensChoiceVersion;this.auxiliary=undefined;this.auxiliarySettling=false;this.auxiliaryBusy=false;++this.auxiliaryVersion;this.secondaryTools=undefined;this.qualityReturn=undefined;this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.activatePower(false);this.powerSnapshot=undefined;this.powerOps.reset();this.auxiliaryOps.reset();this.stop();this.care.clear();this.careStrip.clear();this.careStripKey='';this.context={...context};this.model=device.model;this.thumbnailKey='';this.lastPower=undefined;this.externalError=undefined;this.features=undefined;this.featureLoad=undefined;this.autoAttempted=false;this.quality=this.source.monitor?'sd':rememberedCameraQuality(context,device.model);this.qualityReadings.bind(context,device.model);this.qualityReadings.reset(this.quality);this.primaryMediaKey=undefined;this.switchingMedia=false;this.clip=undefined;this.ptzPanel.hidden=this.qualityPanel.hidden=true;this.showView('live');this.setMessage('');
+  const changed=!sameContext(this.context,context);if(changed){this.zoom?.reset();this.selectedLens=0;this.lensPreferenceKey='';++this.lensChoiceVersion;this.auxiliary=undefined;this.auxiliarySettling=false;this.auxiliaryBusy=false;++this.auxiliaryVersion;this.secondaryTools=undefined;this.qualityReturn=undefined;this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.activatePower(false);this.powerSnapshot=undefined;this.powerOps.reset();this.auxiliaryOps.reset();this.stop();this.care.clear();this.careStrip.clear();this.careStripKey='';this.context={...context};this.model=device.model;this.thumbnailKey='';this.lastPower=undefined;this.externalError=undefined;this.features=undefined;this.featureLoad=undefined;this.autoAttempted=false;this.quality=this.source.monitor?'sd':rememberedCameraQuality(context,device.model);this.qualityReadings.bind(context,device.model);this.qualityReadings.reset(this.quality);this.primaryMediaKey=undefined;this.switchingMedia=false;this.clip=undefined;this.ptzPanel.hidden=this.qualityPanel.hidden=true;this.showView('live');this.setMessage('');
    void this.loadFeatures(context);
   }
   if(!this.mounted){window.addEventListener('blur',this.blur);document.addEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=true;}

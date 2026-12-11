@@ -2,7 +2,7 @@ import './ui/dashboard.css';
 import {element} from './ui/dom';
 import {dismissOutsideMenu} from './ui/dialog-dismiss';
 import type {Device,HomeCardStatus} from './types';
-import {isAir,isLight,isPlug,overviewCounts} from './device-categories';
+import type {DeviceStatusFilter} from './device-status-filter';
 
 /** 一条采样点只包含当场读到的字段，缺项留空，不做插值。 */
 export interface DashboardPoint{at:number;temperature?:number;humidity?:number;power?:number;tds?:number;weight?:number;water?:number}
@@ -73,6 +73,10 @@ export interface DashboardHistory{
  fetchedAt:number;
  temperature:DashboardSample[];
  humidity:DashboardSample[];
+ /** 温度/湿度实际取自哪台设备，用来在卡片上标注来源。 */
+ climateDevice?:string;
+ /** 这份冷热数据是手动指定来源还是自动接入温湿度计。 */
+ climateManual?:boolean;
  /** 近 14 天全屋每日用水量（升），直接画柱状图。 */
  water:DashboardSample[];
  /** 用水量：当日 / 当月累计（升），多台设备求和。 */
@@ -116,16 +120,20 @@ export function mergeHistory(homeId:string,history:DashboardHistory,now=Date.now
 }
 
 /** 温度、湿度、功率、用水量只认带单位的读数，聚合时取平均/求和。
+ *  指定了温湿度来源设备时只认那一台；否则排除水温、目标温度这类非室温读数，
+ *  免得把热水、烹饪温度混进「室内温度」。
  *  实时观测读失败时后端会退回云端缓存，这类字段 `live` 为 false 但值仍然真实，
  *  所以这里不再要求 live，否则整块看板会一直显示「--」。 */
-export function collectMetrics(statuses:HomeCardStatus[]|undefined):Omit<DashboardPoint,'at'>{
+export function collectMetrics(statuses:HomeCardStatus[]|undefined, climateDeviceId?:string):Omit<DashboardPoint,'at'>{
  const temperatures:number[]=[],humidities:number[]=[],powers:number[]=[],waters:number[]=[];
  for(const status of statuses??[]){
+  if(climateDeviceId&&status.did!==climateDeviceId)continue;
   for(const field of status.fields??[]){
    if(!valid(field.value))continue;
    const unit=(field.format?.unit??'').toLowerCase();
    const label=field.format?.label??'';
-   if(unit==='celsius'||unit==='°c'||unit==='℃')temperatures.push(field.value);
+   const roomTemperature=!/水温|目标|设定|设置|出水|烹饪|冷藏|冷冻|变温|机身|电池|回水/.test(label);
+   if(unit==='celsius'||unit==='°c'||unit==='℃'){if(roomTemperature)temperatures.push(field.value);}
    else if(field.format?.percentage||unit==='%'||unit==='percentage'){if(/湿/.test(label))humidities.push(field.value);}
    else if(unit==='watt'||unit==='w')powers.push(field.value);
    else if(unit==='liter'||unit==='litre'||unit==='l')waters.push(field.value);
@@ -163,7 +171,21 @@ export function latestSample(points:DashboardPoint[],metric:DashboardMetric):{va
  }
 }
 /** 设备分类只按型号/类型匹配，不做推测。 */
-export {overviewCounts};
+function isLight(device:Device):boolean{return /\.light\.|\.light$|:light:/.test(`${device.model}:${device.specType??''}`);}
+function isAir(device:Device):boolean{return /air-conditioner|airconditioner|\.acpartner\./.test(`${device.specType??''}:${device.model}`);}
+function isPlug(device:Device):boolean{return /plug|outlet|socket/.test(`${device.model}:${device.specType??''}`);}
+/** 概览只统计账号里真实存在的设备，不做推测。 */
+export function overviewCounts(devices:Device[],monitorCount:number){
+ const online=devices.filter(device=>device.online).length;
+ return {
+  online,
+  total:devices.length,
+  lights:devices.filter(isLight).length,
+  airs:devices.filter(isAir).length,
+  plugs:devices.filter(isPlug).length,
+  monitors:monitorCount,
+ };
+}
 
 /** 趋势柱：每根柱子带自己的数值和时间，鼠标停上去就显示。
  *  `daily` 用于按天统计的序列，横轴提示改成「月/日」而不是「时:分」。 */
@@ -270,13 +292,19 @@ function waterCard(water:DashboardWater|undefined,onOpen?:((did:string)=>void)):
  return card;
 }
 
-function metricCard(metric:DashboardMetric,points:DashboardPoint[]):HTMLElement{
+function metricCard(metric:DashboardMetric,points:DashboardPoint[],climate?:{device?:string;manual?:boolean}):HTMLElement{
  const latest=latestSample(points,metric);
  const value=latest?.value;
  const series=metricSamples(points,metric);
  const card=element('article','dashboard-card');
  card.dataset.metric=metric;
  const head=element('header','dashboard-card-head',element('span','dashboard-card-label',FIELD_LABEL[metric]));
+ // 标出读数来自哪台设备，避免「看板温度跟我桌上的温湿度计对不上」时无从判断。
+ if(climate?.device&&(metric==='temperature'||metric==='humidity')){
+  const source=element('span','dashboard-card-source',climate.device);
+  source.title=climate.manual?`读数来源：${climate.device}（设置中手动指定）`:`读数来源：${climate.device}（自动接入的温湿度计）`;
+  head.append(source);
+ }
  // 超过 30 分钟没更新就在标题右边标出读数时刻，别把旧值当成当前值。
  if(latest&&Date.now()-latest.at>30*60*1000){
   const when=new Date(latest.at);
@@ -353,8 +381,10 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
  return card;
 }
 
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater}
-export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,{on:boolean|null;pending?:boolean}>}
+/** 与首页图标卡片、九宫格摄像头共用同一份在线/离线筛选偏好。 */
+export type DashboardStatusFilter=DeviceStatusFilter;
+export interface DashboardOptions{onRefresh?:()=>void;/** 从统计清单里点设备，直接打开它的卡片页。 */onOpenDevice?:(did:string)=>void;/** 在清单里直接开关设备（看板上的灯光/空调/插座）。 */onToggleDevice?:(did:string,on:boolean)=>void;/** 卡片显示偏好按 账号 + 家庭 存，和分屏档位一致。 */account?:string;homeId?:string;/** 「在线设备」清单里的勾选：同时控制首页设备图标卡片。 */statusFilter?:DashboardStatusFilter;onDeviceStatusFilter?:(show:DashboardStatusFilter)=>void}
 
 /** 看板上可开关的四张统计卡片。 */
 export type DashboardCard='temperature'|'humidity'|'energy'|'water';
@@ -390,48 +420,92 @@ let sheet:HTMLElement|undefined;
 /** 点开统计数字后的设备清单：关闭即销毁，不常驻 DOM。 */
 export function closeDeviceSheet():void{sheet?.remove();sheet=undefined;}
 
-function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),filter=false):void{
+interface DeviceSheetOptions{
+ onOpen?:(did:string)=>void;
+ filter?:boolean;
+ status?:DashboardStatusFilter;
+ onStatusChange?:(show:DashboardStatusFilter)=>void;
+ states?:Record<string,{on:boolean|null;pending?:boolean}>;
+ onToggle?:(did:string,on:boolean)=>void;
+}
+function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
+ const {onOpen,filter=false,status,onStatusChange,states,onToggle}=options;
  closeDeviceSheet();
  const overlay=element('div','dashboard-sheet');
  const panel=element('section','dashboard-sheet-panel');
  panel.setAttribute('role','dialog');
  panel.setAttribute('aria-label',title);
- const close=element('button','dashboard-sheet-close','关闭');
- close.type='button';
- close.dataset.focusKey='dashboard-sheet-close';
  const count=element('span','dashboard-sheet-count',`${devices.length} 台`);
+ // 不做「关闭」按钮：点遮罩、按 Esc 都能关，多一个按钮只是重复。
  panel.append(element('header','dashboard-sheet-head',
   element('h3','dashboard-sheet-title',title),
-  count,
-  close));
+  count));
  const list=element('div','dashboard-sheet-list');
+ // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
+ const metaText=(device:Device,on:boolean|null):string=>{
+  const parts=[device.roomName];
+  parts.push(device.online?'在线':'离线');
+  if(device.online&&on!==null)parts.push(on?'正在工作':'已关闭');
+  return parts.filter(Boolean).join(' · ');
+ };
+ // 工作中 → 在线（关着）→ 离线，三级降序。
+ const rankOf=(device:Device):number=>{
+  if(!device.online)return 2;
+  return states?.[device.did]?.on===true?0:1;
+ };
  const rowFor=(device:Device)=>{
-  // 有跳转能力时整行做成按钮，点一下直接进设备页，不用先关弹层再翻网格。
-  const row=element(onOpen?'button':'div',`dashboard-sheet-row${onOpen?' dashboard-sheet-row-link':''}`);
-  if(onOpen)(row as HTMLButtonElement).type='button';
+  const state=states?.[device.did],on=state?.on??null;
+  const row=element('div','dashboard-sheet-row');
   row.dataset.online=device.online?'true':'false';
+  row.dataset.rank=['working','idle','offline'][rankOf(device)];
   row.append(element('span','dashboard-sheet-dot'));
-  row.append(element('div','dashboard-sheet-main',
+  // 名字区域单独做成按钮：点名字进设备页，右边的开关只管开关，互不干扰。
+  const main=element(onOpen?'button':'div',`dashboard-sheet-main${onOpen?' dashboard-sheet-main-link':''}`);
+  if(onOpen)(main as HTMLButtonElement).type='button';
+  main.append(
    element('span','dashboard-sheet-name',device.name||device.model),
-   element('span','dashboard-sheet-meta',[device.roomName,device.model].filter(Boolean).join(' · '))));
-  row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
+   element('span','dashboard-sheet-meta',metaText(device,on)));
   if(onOpen){
-   row.title=`打开 ${device.name||device.model}`;
-   row.addEventListener('click',()=>{
+   main.title=`打开 ${device.name||device.model}`;
+   main.addEventListener('click',()=>{
     closeDeviceSheet();
     onOpen(device.did);
    });
   }
+  row.append(main);
+  if(onToggle&&on!==null&&device.online){
+   const toggle=element('button',`dashboard-sheet-switch${on?' checked':''}`);
+   toggle.type='button';
+   toggle.setAttribute('role','switch');
+   toggle.setAttribute('aria-checked',String(on));
+   toggle.setAttribute('aria-label',`${device.name||device.model}：${on?'关闭':'开启'}`);
+   toggle.dataset.focusKey=`dashboard-sheet-switch-${device.did}`;
+   toggle.disabled=!!state?.pending;
+   toggle.addEventListener('click',()=>{
+    // 先本地翻状，云端写失败时下一次刷新会纠正，不用等整块看板重画。
+    // 关掉后这行仍留在当前弹层里，方便点错时立刻再开回来。
+    const next=!(toggle.getAttribute('aria-checked')==='true');
+    toggle.setAttribute('aria-checked',String(next));
+    toggle.classList.toggle('checked',next);
+    toggle.setAttribute('aria-label',`${device.name||device.model}：${next?'关闭':'开启'}`);
+    const meta=main.querySelector<HTMLElement>('.dashboard-sheet-meta');
+    if(meta)meta.textContent=metaText(device,next);
+    onToggle(device.did,next);
+   });
+   row.append(toggle);
+  }else row.append(element('span','dashboard-sheet-state',device.online?'在线':'离线'));
   return row;
  };
  if(filter){
   // 在线/离线勾选：默认全选，勾掉哪一类就隐藏哪一类，用来快速区分在线和离线设备。
-  const onlineDevices=devices.filter(device=>device.online);
-  const offlineDevices=devices.filter(device=>!device.online);
-  const show={online:true,offline:true};
+  // 只按在线状态过滤，所以这里保持原始顺序（在线在前、离线在后）。
+  const ordered=[...devices].sort((first,second)=>Number(second.online)-Number(first.online));
+  const onlineDevices=ordered.filter(device=>device.online);
+  const offlineDevices=ordered.filter(device=>!device.online);
+  const show={...(status??{online:true,offline:true})};
   const renderList=()=>{
    list.replaceChildren();
-   const visible=devices.filter(device=>device.online?show.online:show.offline);
+   const visible=ordered.filter(device=>device.online?show.online:show.offline);
    for(const device of visible)list.append(rowFor(device));
    if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
    else if(!visible.length)list.append(element('p','dashboard-sheet-empty','没有符合当前筛选条件的设备。'));
@@ -450,7 +524,7 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),
    };
    item.append(tick,element('span','dashboard-sheet-filter-label',`${label} ${total}`));
    sync();
-   item.addEventListener('click',()=>{show[key]=!show[key];sync();renderList();});
+   item.addEventListener('click',()=>{show[key]=!show[key];sync();renderList();onStatusChange?.({...show});});
    return item;
   };
   filterBar.append(
@@ -461,7 +535,8 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),
   else panel.append(list);
   renderList();
  }else{
-  for(const device of devices)list.append(rowFor(device));
+  // 灯光 / 空调 / 插座清单：列出该品类下的全部设备，工作中在前、只是在线其次、离线最后。
+  for(const device of [...devices].sort((first,second)=>rankOf(first)-rankOf(second)))list.append(rowFor(device));
   if(!devices.length)list.append(element('p','dashboard-sheet-empty','这个分类下暂时没有设备。'));
   panel.append(list);
  }
@@ -470,8 +545,9 @@ function deviceSheet(title:string,devices:Device[],onOpen?:((did:string)=>void),
  overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();closeDeviceSheet();}});
  document.body.append(overlay);
  sheet=overlay;
- close.addEventListener('click',closeDeviceSheet);
- close.focus();
+ // 没有关闭按钮，直接把焦点放到第一行（名称按钮或开关）上，键盘也能操作。
+ panel.tabIndex=-1;
+ (list.querySelector<HTMLElement>('[data-focus-key]')??panel).focus();
 }
 
 function clock(at:number|undefined):string{
@@ -487,7 +563,45 @@ function day(at:number|undefined):string{
  return `${date.getMonth()+1}/${date.getDate()}`;
 }
 
+/** 概览数字的悬停提示：自己画一个，跟卡片同一套观感，也不用等系统气泡那一秒延迟。 */
+let chipTip:HTMLDivElement|undefined;
+let chipTipAnchor:HTMLElement|undefined;
+function hideChipTip():void{
+ chipTip?.remove();
+ chipTip=undefined;
+ chipTipAnchor=undefined;
+}
+function showChipTip(anchor:HTMLElement,text:string):void{
+ if(chipTip&&chipTipAnchor===anchor&&chipTip.textContent===text)return;
+ hideChipTip();
+ const host=document.body;
+ if(!host)return;
+ const tip=element('div','dashboard-chip-tip',text);
+ tip.setAttribute('role','tooltip');
+ host.append(tip);
+ const rect=anchor.getBoundingClientRect();
+ const box=tip.getBoundingClientRect();
+ const gap=8;
+ // 上面放得下就放上面，贴顶时翻到下面；左右也收一下，气泡不出屏。
+ const above=rect.top-box.height-gap>=8;
+ const center=rect.left+rect.width/2;
+ const left=Math.max(8,Math.min(center-box.width/2,window.innerWidth-box.width-8));
+ tip.dataset.side=above?'up':'down';
+ tip.style.left=`${Math.round(left)}px`;
+ tip.style.top=`${Math.round(above?rect.top-box.height-gap:rect.bottom+gap)}px`;
+ // 尖角始终指向被hover的那个数字，气泡贴边挪过也不会歪。
+ tip.style.setProperty('--tip-arrow-x',`${Math.round(Math.max(10,Math.min(center-left,box.width-10)))}px`);
+ chipTip=tip;
+ chipTipAnchor=anchor;
+}
+// 滚动或改窗口尺寸时气泡会跟数字错位，直接收掉。
+if(typeof window!=='undefined'){
+ window.addEventListener('scroll',()=>hideChipTip(),true);
+ window.addEventListener('resize',()=>hideChipTip());
+}
+
 export function dashboardSection(model:DashboardModel,options:DashboardOptions={}):HTMLElement{
+ hideChipTip();
  const section=element('section','dashboard');
  section.setAttribute('aria-label','数据看板');
  const last=model.points.at(-1)?.at;
@@ -548,29 +662,48 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  }
  section.append(head);
  const counts=overviewCounts(model.devices,model.monitors.length);
- const lights=model.devices.filter(isLight);
- const airs=model.devices.filter(isAir);
- const plugs=model.devices.filter(isPlug);
+ // 概览数字只报「正在工作」的台数；点开清单时列该品类下的全部设备，
+ // 并按「工作中 → 在线（关着）→ 离线」降序排。
+ const working=(device:Device)=>device.online&&model.deviceStates?.[device.did]?.on===true;
+ const allLights=model.devices.filter(isLight);
+ const allAirs=model.devices.filter(isAir);
+ const allPlugs=model.devices.filter(isPlug);
+ const lights=allLights.filter(working);
+ const airs=allAirs.filter(working);
+ const plugs=allPlugs.filter(working);
+ // 摄像头没有开关，在线就等于在工作，所以监控只数在线的。
+ const monitorsOn=model.monitors.filter(device=>device.online);
  const overview=element('div','dashboard-overview');
- // 有设备时整块可点，展开该类别的设备清单；没有设备就只是数字。
- const chip=(label:string,value:string,extra:string,devices:Device[],filter?:boolean)=>{
+ // 有设备时整块可点，展开清单；一台都没有就只是数字。
+ type ChipKind='filter'|'category';
+ const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
   if(devices.length){
+   const heading=label;
+   const tipText=`查看${label}列表`;
    (node as HTMLButtonElement).type='button';
    node.dataset.focusKey=`dashboard-chip-${label}`;
-   node.title=`查看${label}列表`;
-   node.addEventListener('click',()=>deviceSheet(label,devices,options.onOpenDevice,filter));
+   node.setAttribute('aria-label',`${label} ${value}${extra}，${tipText}`);
+   // 原生 title 的气泡是系统方框，跟界面不搭，这里改用自绘提示。
+   node.addEventListener('pointerenter',()=>showChipTip(node,tipText));
+   node.addEventListener('pointerleave',hideChipTip);
+   node.addEventListener('focus',()=>showChipTip(node,tipText));
+   node.addEventListener('blur',hideChipTip);
+   node.addEventListener('click',()=>{
+    hideChipTip();
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice});
+   });
   }
   return node;
  };
  overview.append(
-  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,true),
-  chip('灯光',String(counts.lights),'台',lights),
-  chip('空调',String(counts.airs),'台',airs),
-  chip('插座',String(counts.plugs),'台',plugs),
-  chip('监控',String(counts.monitors),'台',model.monitors),
+  chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,'filter'),
+  chip('灯光',String(lights.length),'台工作中',allLights,'category'),
+  chip('空调',String(airs.length),'台工作中',allAirs,'category'),
+  chip('插座',String(plugs.length),'台工作中',allPlugs,'category'),
+  chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category'),
  );
  section.append(overview);
  const grid=element('div','dashboard-grid');
@@ -581,7 +714,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    if(!visibleCards.has(card.id))continue;
    if(card.id==='energy')grid.append(energyCard(model.energy,options.onOpenDevice));
    else if(card.id==='water')grid.append(waterCard(model.water,options.onOpenDevice));
-   else grid.append(metricCard(card.id,model.points));
+   else grid.append(metricCard(card.id,model.points,model.climate));
   }
   grid.hidden=!grid.childElementCount;
   cardsEmpty.hidden=!!grid.childElementCount;

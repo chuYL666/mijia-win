@@ -1983,7 +1983,6 @@ const wall = new Wall({
 
 let pendingUpdate = null;
 let updateChecking = false;
-let updateChecked = false;
 
 async function checkUpdate(silent = false) {
   if (updateChecking) return;
@@ -2049,6 +2048,7 @@ async function installPendingUpdate() {
     );
     const path = await invoke('mobile_download_update', {
       url: pendingUpdate.apkUrl,
+      fallbackUrl: pendingUpdate.githubUrl || null,
       expectedSha256: pendingUpdate.sha256 || null,
     });
     hideUpdateProgress();
@@ -2104,10 +2104,6 @@ async function loadHome(homeId) {
     wall.ensureTile(device.did, 0);
   }
   await wall.open(homeId, chosen);
-  if (!updateChecked) {
-    updateChecked = true;
-    setTimeout(() => void checkUpdate(true), 2000);
-  }
 }
 
 // ── 数据看板：五张统计卡 + 在线/离线筛选 ────────────────────────────────
@@ -2782,6 +2778,9 @@ document.addEventListener('visibilitychange', () => {
   const params = new URLSearchParams(location.search);
   const loginFlag = params.get('login');
   if (loginFlag) history.replaceState(null, '', location.pathname);
+
+  // 每次进入软件后自动静默检查更新：不依赖登录态，发现新版本直接弹更新窗。
+  setTimeout(() => void checkUpdate(true), 1500);
 
   if (loginFlag === 'data') {
     show('login');
