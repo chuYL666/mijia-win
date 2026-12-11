@@ -2527,7 +2527,6 @@ function closePanel() {
 }
 
 el('panel-close').addEventListener('click', closePanel);
-el('panel-back').addEventListener('click', closePanel);
 el('panel').addEventListener('click', (event) => {
   if (event.target === el('panel')) closePanel();
 });
