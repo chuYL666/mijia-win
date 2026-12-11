@@ -1300,6 +1300,8 @@ export class App {
     rooms.append(button('场景',`room-tab${this.roomId==='@scenes'?' active':''}`,()=>{this.roomId='@scenes';this.render();void this.scenes.load();void this.scenes.loadEnvironment(this.sceneDevices());}));
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
+    // 共享设备单独一栏：和房间平级，点进去只看别人共享来的设备。
+    rooms.append(button(`共享设备${this.sharedMap().size?` ${this.sharedMap().size}`:''}`, `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
@@ -1332,7 +1334,7 @@ export class App {
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
       // 共享设备已经并进上面的卡片网格；只有在目录读取失败时才提示一下。
-      if(this.roomId==='*'&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
+      if((this.roomId==='*'||this.roomId==='@shared')&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
     }
     main.append(content);
     return main;
@@ -1610,6 +1612,12 @@ export class App {
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     if(!preferences)return [];
+    // 「共享设备」栏只看共享来的设备，不再混入当前家庭的卡片。
+    if(this.roomId==='@shared'){
+      const sharedEntries=[...this.sharedMap().values()].map(entry=>entry.device);
+      return localDevices(sharedEntries,undefined,[],'@shared',preferences,false,[])
+        .filter(device=>deviceVisible(device,this.homeStatusFilter));
+    }
     // 共享设备并进同一套卡片网格，和自家设备一样显示、一样能开关。
     // 房间筛选按「全屋」才并入：别人的房间 id 对当前家庭没有意义，
     // 混进具体房间视图只会多出一堆对不上号的卡片。
@@ -1731,15 +1739,58 @@ export class App {
     void this.loadDashboardHistory(true);
   }
   /** 看板分类清单（灯光/空调/插座）要用的开关状态：取首页卡片的当前开关与进行中的写入。 */
-  private dashboardDeviceStates():Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>{
-    const states:Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>={};
+  /** 看板开关点下后先本地翻状，统计数字跟着立刻变；云端确认后再落到真实读数。 */
+  private dashboardToggleOverride:Record<string,boolean>={};
+  private dashboardDeviceStates():Record<string,import('./dashboard').DashboardDeviceState>{
+    const states:Record<string,import('./dashboard').DashboardDeviceState>={};
     for(const device of this.snapshot?.devices??[]){
       const card=this.cardIndex.find(this.homeCards?.cards,device.did);
       if(!card)continue;
       const power=cardPowerText(this.homeCards?.statuses?.find(status=>status.did===device.did));
-      states[device.did]={on:card.selected,pending:!!this.homeCardOps.get(device.did)?.pending,...(power?{power}:{})};
+      states[device.did]={on:card.selected,pending:!!this.homeCardOps.get(device.did)?.pending,...(power?{power}:{}),model:device.model,
+        ...(card.kind==='power'?{binding:{...card.binding}}:{})};
+    }
+    // 本地即时覆盖：开关点下后统计与开关状态马上反映用户的操作。
+    for(const [did,on] of Object.entries(this.dashboardToggleOverride)){
+      if(!states[did])states[did]={on};
+      else states[did]={...states[did],on};
     }
     return states;
+  }
+  /**
+   * 看板清单里的开关：先本地翻状并立刻重画看板（统计数字同步变化），
+   * 再走最短路径写属性，不经过首页卡片那套要等云端确认的排队逻辑。
+   */
+  private async toggleDashboardSwitch(did:string,on:boolean,sharedByDid:Map<string,SharedDeviceEntry>):Promise<void>{
+    const snapshot=this.snapshot;
+    if(!snapshot)return;
+    const entry=sharedByDid.get(did);
+    const state=this.dashboardDeviceStates()[did];
+    const binding=state?.binding??(entry?{siid:this.sharedSwitches[did]?.siid??0,piid:this.sharedSwitches[did]?.piid??0}:undefined);
+    if(!binding||!binding.siid){this.uiNotice={tone:'error',title:'这台设备暂时没有可用的开关。'};this.render();return;}
+    if(entry?.device.sharedReadOnly){this.uiNotice={tone:'error',title:'对方没有共享这台设备的控制权限'};this.render();return;}
+    const homeId=state?.homeId??entry?.home.id??snapshot.homeId;
+    // 立即本地覆盖并重画看板：用户点下开关的同一帧统计就跟上。
+    this.dashboardToggleOverride={...this.dashboardToggleOverride,[did]:on};
+    this.patchDashboard();
+    let ok=false;
+    try{
+      await api.setProperty({homeId,generation:snapshot.generation,did},binding.siid,binding.piid,on);
+      ok=true;
+      // 成功后写回真实读数来源，清掉本地覆盖，避免下次刷新又弹回去。
+      if(entry)this.sharedSwitches={...this.sharedSwitches,[did]:{...this.sharedSwitches[did],on,pending:false}};
+      else{
+        const card=this.cardIndex.find(this.homeCards?.cards,did);
+        if(card)this.homeCards={...this.homeCards!,cards:this.homeCards!.cards.map(item=>item.did===did?{...item,selected:on}:item)};
+      }
+    }catch(error){
+      const failure=normalizeError(error);
+      this.uiNotice={tone:'error',title:failure.message};
+    }
+    const next={...this.dashboardToggleOverride};delete next[did];this.dashboardToggleOverride=next;
+    this.patchDashboard();
+    // 写入成功后立刻重新采样并拉一次云端历史，统计卡片不会停在旧读数上。
+    if(ok)this.refreshDashboard();
   }
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
@@ -1755,9 +1806,11 @@ export class App {
     const deviceStates={...this.dashboardDeviceStates()};
     for(const [did,state] of Object.entries(this.sharedSwitches)){
       const entry=this.sharedEntry(did);
-      deviceStates[did]={on:state.on,pending:!!state.pending,readOnly:!!entry?.device.sharedReadOnly,source:entry?.home.name};
+      deviceStates[did]={on:state.on,pending:!!state.pending,readOnly:!!entry?.device.sharedReadOnly,source:entry?.home.name,
+        model:entry?.device.model,binding:{siid:state.siid,piid:state.piid},homeId:entry?.home.id,
+        ...(this.dashboardToggleOverride[did]!==undefined?{on:this.dashboardToggleOverride[did]}:{})};
     }
-    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>{const entry=sharedByDid.get(did);if(entry){void this.setSharedSwitch(entry,on);return;}const device=devices.find(item=>item.did===did);if(device)this.activateHomeCard(device,on?'on':'off');},statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>void this.toggleDashboardSwitch(did,on,sharedByDid),statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

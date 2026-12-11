@@ -138,6 +138,12 @@ pub(crate) async fn inventory_hosts(
     cloud: &Cloud,
     home: &Home,
 ) -> Result<std::collections::BTreeMap<String, Ipv4Addr>> {
+    // 单台共享设备在目录里属于 `shared:<施主 uid>` 虚拟家庭：它没有可查询的
+    // 数字 home_id，拿它去 home_device_list 会直接报 protocol（页面显示「无法连接」）。
+    // 这种设备没有本账号的家庭清单可枚举，返回空主机表，让协商走云端通道。
+    if home.id.starts_with("shared:") {
+        return Ok(std::collections::BTreeMap::new());
+    }
     // Resolve the endpoint exclusively from this authenticated home inventory.
     let mut cursor = String::new();
     let mut hosts = std::collections::BTreeMap::new();

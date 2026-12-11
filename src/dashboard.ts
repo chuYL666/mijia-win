@@ -381,7 +381,9 @@ function energyCard(energy:DashboardEnergy|undefined,onOpen?:((did:string)=>void
  return card;
 }
 
-export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string}>}
+/** 看板清单里每台设备的开关读数与写入通道。 */
+export interface DashboardDeviceState{on:boolean|null;pending?:boolean;readOnly?:boolean;source?:string;power?:string;model?:string;/** 直接写属性用的通道（首页卡片或共享设备探测到的 on）。 */binding?:{siid:number;piid:number};/** 写入要用的家庭 id（共享设备用施主家庭）。 */homeId?:string}
+export interface DashboardModel{points:DashboardPoint[];devices:Device[];monitors:Device[];energy?:DashboardEnergy;water?:DashboardWater;/** 温度/湿度的来源设备（手动指定或自动接入的温湿度计）。 */climate?:{device?:string;manual?:boolean};/** 每台设备当前的开关状态，供分类清单显示和直接开关。 */deviceStates?:Record<string,DashboardDeviceState>}
 
 /** 从首页卡片状态里取设备已格式化的实时功率文案（如「12.3W」），看板清单直接复用。 */
 export function cardPowerText(status:HomeCardStatus|undefined):string|undefined{
@@ -430,11 +432,16 @@ interface DeviceSheetOptions{
  filter?:boolean;
  status?:DashboardStatusFilter;
  onStatusChange?:(show:DashboardStatusFilter)=>void;
- states?:Record<string,{on:boolean|null;pending?:boolean;/** 对方没给控制权：只显示状态，开关禁用。 */readOnly?:boolean;/** 共享设备的来源家庭，替代它自己的房间名。 */source?:string;/** 带计量能力的设备显示实时功率文案。 */power?:string}>;
+ states?:Record<string,DashboardDeviceState>;
  onToggle?:(did:string,on:boolean)=>void;
+ /** 清单是否允许开关：只有灯光/空调/插座传 true，在线统计和监控清单都不给开关。 */
+ allowToggle?:boolean;
 }
 function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}):void{
  const {onOpen,filter=false,status,onStatusChange,states,onToggle}=options;
+ // 「在线设备」只是统计清单：只列在线/离线和型号，不给开关；
+ // 「监控」摄像头也没有开关；只有灯光/空调/插座这三类清单才显示开关。
+ const showToggle=!filter&&options.allowToggle===true&&!!onToggle;
  closeDeviceSheet();
  const overlay=element('div','dashboard-sheet');
  const panel=element('section','dashboard-sheet-panel');
@@ -449,7 +456,8 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
  // 清单列的是该品类下的全部设备，所以「在线」和「正在工作」分别写清楚。
  const metaText=(device:Device,on:boolean|null):string=>{
   const state=states?.[device.did];
-  const parts=[state?.source??device.roomName];
+  // 型号放在来源前面：前几版清单里「型号 · 房间 · 在线」这种一眼能认出设备的样式。
+  const parts=[device.model||state?.model,state?.source??device.roomName];
   parts.push(device.online?'在线':'离线');
   if(device.online&&on!==null)parts.push(on?'正在工作':'已关闭');
   // 带功率统计的设备把实时读数一起列出来，和自己的设备/共享设备一致。
@@ -488,7 +496,9 @@ function deviceSheet(title:string,devices:Device[],options:DeviceSheetOptions={}
    });
   }
   row.append(main);
-  if(onToggle&&on!==null&&device.online){
+  // 在线设备一律给开关：吊扇/风扇这类设备常常没有首页卡片读数（on=null），
+  // 以前因此退化成一行「在线」，看起来像有的有开关有的没有。默认按关闭显示。
+  if(showToggle&&device.online){
    const toggle=element('button',`dashboard-sheet-switch${on?' checked':''}`);
    toggle.type='button';
    toggle.setAttribute('role','switch');
@@ -692,7 +702,7 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
  const overview=element('div','dashboard-overview');
  // 有设备时整块可点，展开清单；一台都没有就只是数字。
  type ChipKind='filter'|'category';
- const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind)=>{
+ const chip=(label:string,value:string,extra:string,devices:Device[],kind:ChipKind,allowToggle=false)=>{
   const node=element(devices.length?'button':'div','dashboard-chip',
    element('span','dashboard-chip-label',label),element('strong','',value));
   if(extra)node.append(element('span','dashboard-chip-extra',extra));
@@ -709,16 +719,16 @@ export function dashboardSection(model:DashboardModel,options:DashboardOptions={
    node.addEventListener('blur',hideChipTip);
    node.addEventListener('click',()=>{
     hideChipTip();
-    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice});
+    deviceSheet(heading,devices,{onOpen:options.onOpenDevice,filter:kind==='filter',status:options.statusFilter,onStatusChange:options.onDeviceStatusFilter,states:model.deviceStates,onToggle:options.onToggleDevice,allowToggle});
    });
   }
   return node;
  };
  overview.append(
   chip('在线设备',String(counts.online),`/ ${counts.total} 台`,model.devices,'filter'),
-  chip('灯光',String(lights.length),'台工作中',allLights,'category'),
-  chip('空调',String(airs.length),'台工作中',allAirs,'category'),
-  chip('插座',String(plugs.length),'台工作中',allPlugs,'category'),
+  chip('灯光',String(lights.length),'台工作中',allLights,'category',true),
+  chip('空调',String(airs.length),'台工作中',allAirs,'category',true),
+  chip('插座',String(plugs.length),'台工作中',allPlugs,'category',true),
   chip('监控',String(monitorsOn.length),'台工作中',model.monitors,'category'),
  );
  section.append(overview);

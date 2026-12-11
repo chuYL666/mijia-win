@@ -29,6 +29,8 @@ const devices: Device[] = [
   device('p3', '厨房插座', 'chuangmi.plug.v3', '厨房', false),
   device('p4', '阳台插座', 'chuangmi.plug.v3', '阳台', true),
   device('p5', '出租屋插座', 'chuangmi.plug.v3', '出租屋', false),
+  // 没有首页卡片读数的在线设备：以前右侧只写「在线」，现在同样给开关。
+  device('p6', '吊扇', 'cuco.fan.fs1', '出租屋卧室', true),
   // 别人单台共享给我的插座：副标题显示施主昵称，和自家设备一起统计、一起排序。
   device('s1', '散热风扇', 'cuco.plug.cp1', '阿刺', true),
 ];
@@ -40,6 +42,8 @@ const states: Record<string, { on: boolean | null; pending?: boolean; readOnly?:
   // 带计量能力的插座在清单里带上实时功率。
   p1: { on: true, power: '12.3W' }, p2: { on: true, power: '56W' },
   p3: { on: true }, p4: { on: false }, p5: { on: false },
+  // on=null 的在线设备照样显示开关（默认关闭），不再退化成一行「在线」。
+  p6: { on: null },
   // 别人单台共享的插座：清单里同样有开关，来源写施主昵称。
   s1: { on: true, source: '阿莉' },
 };
