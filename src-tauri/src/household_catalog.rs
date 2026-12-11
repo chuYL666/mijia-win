@@ -16,6 +16,16 @@ pub struct Household {
     pub error: Option<AppError>,
 }
 
+/// 一台共享设备的开关通道与当前读数；看板清单用它显示与直接开关。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedSwitch {
+    pub did: String,
+    pub siid: u32,
+    pub piid: u32,
+    pub on: Option<bool>,
+}
+
 /// 逐个家庭拉设备列表；一次最多并发 3 个家庭，失败的只标错误不拖累其它家庭。
 pub async fn load(cloud: Arc<Cloud>) -> Result<Vec<Household>> {
     let homes = cloud.homes().await?;
@@ -47,6 +57,33 @@ pub async fn load(cloud: Arc<Cloud>) -> Result<Vec<Household>> {
         }
         rows.sort_by_key(|(index, _)| *index);
         result.extend(rows.into_iter().map(|(_, row)| row));
+    }
+    // 别人只共享了「一台设备」、没共享整套家庭时，它不在任何 homelist 里；
+    // 这类设备按施主分组补进目录，首页的「共享设备」区块和看板统计才覆盖得到。
+    // 拉取失败只少这一块，不影响自己家庭的设备。
+    if let Ok(shared) = cloud.separated_devices().await {
+        let mut known: std::collections::HashSet<String> = result
+            .iter()
+            .flat_map(|household| household.devices.iter().map(|device| device.did.clone()))
+            .collect();
+        let mut groups: Vec<(String, Home, Vec<Device>)> = Vec::new();
+        for (home, device) in shared {
+            if !known.insert(device.did.clone()) {
+                continue;
+            }
+            match groups
+                .iter_mut()
+                .find(|(home_id, _, _)| home_id == &home.id)
+            {
+                Some((_, _, devices)) => devices.push(device),
+                None => groups.push((home.id.clone(), home, vec![device])),
+            }
+        }
+        result.extend(groups.into_iter().map(|(_, home, devices)| Household {
+            home,
+            devices,
+            error: None,
+        }));
     }
     Ok(result)
 }

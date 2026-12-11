@@ -990,6 +990,72 @@ impl Cloud {
     pub async fn home_devices(&self, home: &Home) -> Result<Vec<Device>> {
         self.devices_for_view(home, false).await
     }
+    /// 别人「单台」共享给我的设备：不在任何一方家庭列表里，只在账号级设备页出现，
+    /// 用 owner 字段标明施主。按施主分组返回，每组配一个虚拟家庭（id 形如
+    /// `shared:<施主 uid>`），让首页、看板和按 did 查找都能用同一套逻辑。
+    pub async fn separated_devices(&self) -> Result<Vec<(Home, Device)>> {
+        use crate::cloud_assistant::transport::{Endpoint, Http, Wire};
+        // 账号级设备页只在米家中国区的助手网关上提供，其它地区返回空而不是报错。
+        if self.credentials.region != "cn" || self.credentials.service_id != "mijia" {
+            return Ok(Vec::new());
+        }
+        let wire = Http::new()?;
+        let value = wire
+            .post(
+                &self.credentials,
+                "",
+                Endpoint::DeviceListPage,
+                json!({"limit":200,"get_split_device":true,"get_third_device":true,"dids":[]}),
+                "smart-home-directory",
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await?;
+        let code = value["code"]
+            .as_i64()
+            .or_else(|| value["code"].as_str()?.parse().ok());
+        if code != Some(0) {
+            return Err(AppError::new(
+                "cloud",
+                "小米云请求失败（共享设备列表）。",
+                true,
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut devices = Vec::new();
+        for raw in value["result"]["list"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let owner = id(&raw["owner"]["userid"]);
+            let nickname = raw["owner"]["nickname"].as_str().unwrap_or("").to_owned();
+            // 自己的设备没有 owner 字段；带 owner 的才是别人共享给我的。
+            if owner.is_empty() && nickname.is_empty() {
+                continue;
+            }
+            let home = Home {
+                id: format!("shared:{owner}"),
+                name: "共享设备".into(),
+                owner_id: owner,
+                rooms: Vec::new(),
+                room_devices: HashMap::new(),
+                shared: true,
+            };
+            let mut device = parse_device(raw, &home)?;
+            if !seen.insert(device.did.clone()) {
+                continue;
+            }
+            // 单台共享设备没有房间可归属，副标题用施主昵称，界面上显示「共享设备 · 昵称」。
+            device.room_id.clear();
+            device.room_name = if nickname.is_empty() {
+                "共享设备".into()
+            } else {
+                nickname
+            };
+            devices.push((home, device));
+        }
+        Ok(devices)
+    }
     async fn devices_for_view(&self, home: &Home, cameras_only: bool) -> Result<Vec<Device>> {
         let mut devices = Vec::new();
         let mut selected_icons = HashMap::new();

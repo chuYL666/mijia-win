@@ -21,8 +21,7 @@ import {deviceUnavailableContent,deviceUnavailablePage} from './ui/device-unavai
 import * as sharedDeviceViews from './ui/device-presenters';
 import {monitorEligible} from './monitor';
 import {MonitorCatalogController} from './monitor-catalog';
-import {HouseholdDevicesController,sharedMembers} from './household-devices';
-import {sharedDevicesError,sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
+import {HouseholdDevicesController,sharedMembers} from './household-devices';import {sharedDevicesError,sharedDevicesSection,type SharedDeviceEntry} from './ui/shared-devices';
 import {ApplicationSettingsController} from './ui/application-settings';
 import {showAppUpdateResult} from './ui/app-update-result';
 import {showUpdateAvailable} from './ui/app-update-available';
@@ -559,7 +558,11 @@ export class App {
   private monitorRunning=false;private monitorStartEpoch=0;
   private monitorCatalog=new MonitorCatalogController(()=>this.render());
   /** 账号级设备目录：别人共享给我的家庭里的设备，并到首页一起显示。 */
-  private households=new HouseholdDevicesController(()=>{if(!this.settingsOpen&&!this.accountOpen)this.render();});
+  private households=new HouseholdDevicesController(()=>{if(!this.settingsOpen&&!this.accountOpen)this.render();void this.loadSharedSwitches();});
+  /** 共享设备的开关通道与当前读数：看板要和自己家庭的设备一样显示状态、原地开关。 */
+  private sharedSwitches:Record<string,{on:boolean|null;siid:number;piid:number;pending?:boolean}>={};
+  private sharedSwitchAt=0;
+  private sharedSwitchFlight?:Promise<void>;
   /** 共享设备目录上一次拉取的时间；每个家庭一次云端往返，自动刷新别太勤。 */
   private sharedRefreshedAt=0;
   private monitorMinimized=false;
@@ -1553,6 +1556,44 @@ export class App {
     return sharedMembers(this.households.data??[]).filter(({device})=>!local.has(device.did));
   }
 
+  /** 共享设备的开关读数：一分钟一次即可，目录重拉后立刻补一次。 */
+  private loadSharedSwitches(force=false):Promise<void>{
+    if(!this.session?.loggedIn)return Promise.resolve();
+    if(this.sharedSwitchFlight&&!force)return this.sharedSwitchFlight;
+    if(!force&&Date.now()-this.sharedSwitchAt<60_000)return Promise.resolve();
+    const flight=api.sharedSwitches()
+      .then(rows=>{
+        this.sharedSwitchAt=Date.now();
+        const states:Record<string,{on:boolean|null;siid:number;piid:number;pending?:boolean}>={};
+        for(const row of rows)states[row.did]={on:row.on,siid:row.siid,piid:row.piid,pending:this.sharedSwitches[row.did]?.pending};
+        this.sharedSwitches=states;
+        this.render();
+      })
+      .catch(()=>{})
+      .finally(()=>{if(this.sharedSwitchFlight===flight)this.sharedSwitchFlight=undefined;});
+    this.sharedSwitchFlight=flight;
+    return flight;
+  }
+
+  /** 看板里直接开关共享设备：走它自己家庭的上下文，后端按 did 校验后写入。 */
+  private async setSharedSwitch(entry:SharedDeviceEntry,on:boolean):Promise<void>{
+    const did=entry.device.did;
+    const state=this.sharedSwitches[did];
+    const snapshot=this.snapshot;
+    if(!snapshot||!state||state.on===on)return;
+    this.sharedSwitches={...this.sharedSwitches,[did]:{...state,on,pending:true}};
+    this.render();
+    try{
+      await api.setProperty({homeId:entry.home.id,generation:snapshot.generation,did},state.siid,state.piid,on);
+    }catch(error){
+      const failure=normalizeError(error);
+      this.uiNotice={tone:'error',title:failure.message};
+    }
+    this.sharedSwitches={...this.sharedSwitches,[did]:{...state,on,pending:false}};
+    void this.loadSharedSwitches(true);
+    this.render();
+  }
+
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     const devices=preferences?localDevices(this.snapshot?.devices??[],this.snapshot?.order,this.currentHome()?.rooms??[],this.roomId,preferences,false,this.homeCards?.cards):[];
@@ -1683,7 +1724,19 @@ export class App {
   private dashboardView():HTMLElement|undefined{
     const snapshot=this.snapshot;
     if(!snapshot||!snapshot.devices.length)return;
-    return dashboardSection({points:this.dashboardPoints,devices:snapshot.devices,monitors:this.monitorDevices(),energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates:this.dashboardDeviceStates()},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>void this.openDesktopWidget(snapshot.homeId,did),onToggleDevice:(did,on)=>{const device=snapshot.devices.find(item=>item.did===did);if(device)this.activateHomeCard(device,on?'on':'off');},statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
+    // 共享设备也进看板：统计、品类清单、监控数量都按和自己家庭一样的逻辑走。
+    const shared=this.sharedDeviceEntries();
+    const sharedByDid=new Map(shared.map(entry=>[entry.device.did,entry]));
+    const devices=[...snapshot.devices,...shared.map(entry=>entry.device)];
+    const monitors=[...this.monitorDevices()];
+    for(const entry of shared){
+      if(monitorEligible(entry.device)&&!monitors.some(device=>device.did===entry.device.did))monitors.push(entry.device);
+    }
+    const deviceStates={...this.dashboardDeviceStates()};
+    for(const [did,state] of Object.entries(this.sharedSwitches)){
+      deviceStates[did]={on:state.on,pending:!!state.pending};
+    }
+    return dashboardSection({points:this.dashboardPoints,devices,monitors,energy:this.dashboardEnergy,water:this.dashboardWater,climate:this.dashboardClimate,deviceStates},{account:this.session?.userId,homeId:snapshot.homeId,onRefresh:()=>this.refreshDashboard(),onOpenDevice:did=>{const entry=sharedByDid.get(did);if(entry){void this.openPanel(entry.device,entry.home.id);return;}void this.openDesktopWidget(snapshot.homeId,did);},onToggleDevice:(did,on)=>{const entry=sharedByDid.get(did);if(entry){void this.setSharedSwitch(entry,on);return;}const device=devices.find(item=>item.did===did);if(device)this.activateHomeCard(device,on?'on':'off');},statusFilter:this.homeStatusFilter,onDeviceStatusFilter:show=>{this.setDeviceStatusFilter(show);}});
   }
   /** 改在线/离线筛选：存偏好、刷新首页，并通知已经打开的九宫格窗口。 */
   private setDeviceStatusFilter(show:DeviceStatusFilter):void{

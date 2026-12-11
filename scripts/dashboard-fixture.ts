@@ -29,6 +29,8 @@ const devices: Device[] = [
   device('p3', '厨房插座', 'chuangmi.plug.v3', '厨房', false),
   device('p4', '阳台插座', 'chuangmi.plug.v3', '阳台', true),
   device('p5', '出租屋插座', 'chuangmi.plug.v3', '出租屋', false),
+  // 别人单台共享给我的插座：副标题显示施主昵称，和自家设备一起统计、一起排序。
+  device('s1', '散热风扇', 'cuco.plug.cp1', '阿刺', true),
 ];
 
 const states: Record<string, { on: boolean | null; pending?: boolean }> = {
@@ -36,6 +38,7 @@ const states: Record<string, { on: boolean | null; pending?: boolean }> = {
   l1: { on: true }, l2: { on: true },
   a1: { on: true }, a2: { on: true },
   p1: { on: true }, p2: { on: true }, p3: { on: true }, p4: { on: false }, p5: { on: false },
+  s1: { on: true },
 };
 
 // 摄像头没有开关，在线就是工作中；放一个离线的，确认概览不会把它算进去。

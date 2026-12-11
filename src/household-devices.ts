@@ -4,6 +4,9 @@ import {api} from './api';
 /** 一个家庭的设备清单：合并显示时按家庭分组，共享家庭会带上 shared 标记。 */
 export interface HouseholdDevices{home:Home;devices:Device[];error?:{message:string}|null}
 
+/** 一台共享设备的开关通道与当前读数：看板清单用它显示状态并原地开关。 */
+export interface SharedSwitch{did:string;siid:number;piid:number;on:boolean|null}
+
 /** 别人共享给我的家庭里的设备，同一个 did 只认第一次出现的那个家庭。 */
 export function sharedMembers(homes:HouseholdDevices[]):{home:Home;device:Device}[]{
  const seen=new Set<string>();

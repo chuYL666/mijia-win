@@ -52,4 +52,69 @@ impl AppState {
         }
         Ok(homes)
     }
+
+    /// 共享设备的开关读数：看板清单要显示「正在工作 / 已关闭」，也要能原地开关。
+    /// 这些设备不在当前家庭设备表里，单独按 did 走同一套面板与属性读取。
+    pub async fn shared_switches(&self) -> Result<Vec<SharedSwitch>> {
+        let (cloud, devices) = {
+            let inner = self.inner.lock().await;
+            if !inner.authenticated() {
+                return Err(AppError::auth());
+            }
+            (
+                inner.cloud.clone().ok_or_else(AppError::auth)?,
+                inner.shared_devices.clone(),
+            )
+        };
+        let mut result = Vec::new();
+        for device in devices {
+            if device.shared_read_only || !device.online {
+                continue;
+            }
+            let Ok(panel) = self.specs.panel(&device).await else {
+                continue;
+            };
+            let Some(property) = panel
+                .services
+                .iter()
+                .filter(|service| ["switch", "outlet"].contains(&service.name.as_str()))
+                .flat_map(|service| &service.properties)
+                .find(|property| {
+                    property.name == "on"
+                        && property.format == "bool"
+                        && property.access.iter().any(|access| access == "read")
+                })
+                .cloned()
+            else {
+                continue;
+            };
+            let param = serde_json::json!({"did":device.control_did(),"siid":property.siid,"piid":property.piid});
+            let on = match tokio::time::timeout(Duration::from_secs(8), cloud.read(vec![param]))
+                .await
+            {
+                Ok(Ok(rows)) => rows.iter().find_map(|row| bool_value(&row["value"])),
+                _ => None,
+            };
+            result.push(SharedSwitch {
+                did: device.did,
+                siid: property.siid,
+                piid: property.piid,
+                on,
+            });
+        }
+        Ok(result)
+    }
+}
+
+use crate::household_catalog::SharedSwitch;
+
+fn bool_value(value: &serde_json::Value) -> Option<bool> {
+    value
+        .as_bool()
+        .or_else(|| value.as_u64().map(|number| number != 0))
+        .or_else(|| match value.as_str() {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        })
 }
