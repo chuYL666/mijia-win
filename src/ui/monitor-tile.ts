@@ -277,8 +277,11 @@ export class Tile {
   if(this.recoveryQuality&&!this.qualityWriting){const quality=this.recoveryQuality;this.recoveryQuality=undefined;void this.changeQuality(quality,true);}
  }
  private status(state:string):void {
-  this.state.hidden=false;this.spinner.hidden=state!=='connecting';this.retry.hidden=!['error','closed'].includes(state);
-  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='preview-paused'?'窗口在后台，画面已暂停':state==='error'?(this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
+  this.state.hidden=false;this.spinner.hidden=state!=='connecting';
+  // 老 TUTK 等未接入的实时协议：重试无用，提示用户打开详情看云端录像。
+  const unsupported=this.lastError?.kind==='videoProtocolUnsupported';
+  this.retry.hidden=unsupported||!['error','closed'].includes(state);
+  this.text.textContent=state==='offline'?'摄像机离线':state==='closed'?'摄像机休眠中':state==='preview-paused'?'窗口在后台，画面已暂停':state==='error'?(unsupported?'旧款设备 · 打开看云端录像':this.lastError?.kind==='videoStalled'?'画面已停止更新，正在重连':'无法连接'):this.page.waitingForDecoder?DECODER_WAITING:'';
   this.retry.textContent=state==='closed'?'唤醒摄像机':'重新连接';
   this.root.dataset.state=state;
   if(['offline','closed','error'].includes(state)){++this.actionEpoch;this.busy=false;this.qualityWriting=false;this.pendingQuality=undefined;this.recording=false;this.hideQuality();}this.updateButtons();

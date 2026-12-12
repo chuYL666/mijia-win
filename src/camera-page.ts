@@ -69,7 +69,7 @@ export class CameraPlayer{
  private auxiliaryVersion=0;private qualityReturn?:HTMLButtonElement;
  private qualityHost?:HTMLElement;
  private alarmButton=tool('警报','warning',()=>{void this.changeAuxiliary('alarm');});private lightButton=tool('补光灯','light',()=>{void this.changeAuxiliary('light');});
- private retry=button('重新连接','camera-retry',()=>{if(this.browserView==='care'&&this.cloudEvent)void this.playCare(this.cloudEvent,true);else if(this.browserView==='playback')void this.retryPlayback();else void this.start();});
+ private retry=button('重新连接','camera-retry',()=>{if(this.protocolUnsupported){void this.openCare();return;}if(this.browserView==='care'&&this.cloudEvent)void this.playCare(this.cloudEvent,true);else if(this.browserView==='playback')void this.retryPlayback();else void this.start();});
  private powerButton=tool('休眠摄像机','power',()=>{void this.changePower();});private soundButton=tool('打开声音','volume-off',()=>{void this.toggleSound();});
  private wake=button('唤醒摄像机','camera-retry camera-wake',()=>{void this.changePower(true);});
  private powerSnapshot?:CameraPower;private powerTimer?:ReturnType<typeof setTimeout>;private powerEpoch=0;private powerActive=false;private powerReading=false;private powerReadVersion=0;private auxiliaryReadVersion=0;
@@ -506,7 +506,20 @@ private ensureSecondary(lensId?:number,label?:string):void{
   this.video.loop=false;this.video.removeAttribute('src');this.video.load();
  }
  dispose():void{this.resourceResume=undefined;this.backgrounded=false;this.monitorPreviewPaused=false;++this.monitorPreviewVersion;this.leaveLensFullscreen();this.activatePower(false);this.stop();if(this.qualityHost)this.qualityHost.append(this.qualityPanel);this.secondary?.dispose();this.secondary?.viewport.remove();this.secondary=undefined;this.secondaryTools=undefined;this.qualityReturn=undefined;++this.auxiliaryVersion;this.auxiliaryBusy=false;this.care.clear();this.careStrip.clear();this.context=undefined;this.featureLoad=undefined;this.autoAttempted=false;window.removeEventListener('blur',this.blur);document.removeEventListener('fullscreenchange',this.fullscreenChanged);this.mounted=false;}
- private fail(message:string):void{this.cleanup();this.setState('error',message);this.failed();}
+ private fail(message:string,kind?:string):void{
+  this.cleanup();
+  // 老 TUTK 等未接入的实时协议：重试无用，明确说明并引导到云端录像入口。
+  if(kind==='videoProtocolUnsupported'){
+   this.protocolUnsupported=true;
+   this.setState('error',message);
+   this.retry.hidden=false;this.retry.disabled=false;this.retry.textContent='看云端录像';
+  }else{
+   this.protocolUnsupported=false;
+   this.setState('error',message);
+  }
+  this.failed();
+ }
+ private protocolUnsupported=false;
  private attachPlayer(epoch:number):void{
   this.releaseDecoder();const media=this.mediaEpoch;
   this.frames.reset();this.updateQualityLabels();this.replayBuffer.reset();this.frameClock.reset();
@@ -542,6 +555,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
  }
  private async start():Promise<void>{
   if(!this.context||this.busy||!this.online||this.powerValue()===false)return;if(this.stopping){try{await this.stopping;}catch{return;}if(!this.context||this.busy)return;}
+  this.protocolUnsupported=false;
   this.cleanup();this.primaryMediaKey=undefined;this.switchingMedia=false;this.clip=undefined;this.renderLenses();this.stage.dataset.videoMode=this.replayEmpty?'playback':'live';const context={...this.context},epoch=this.epoch;
   this.busy=true;this.updateButtons();if(!this.replayEmpty)this.setState('connecting','正在连接摄像机…');this.stage.dataset.decodedFrames='0';
   try{
@@ -553,7 +567,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
    const opening=this.source.startCamera(context,quality);this.starting=opening;const session=await opening;if(this.starting===opening)this.starting=undefined;
    if(epoch!==this.epoch){if(!this.stopping)void this.source.stopCamera(context,session).catch(()=>{});return;}this.session=session;this.updateButtons();
    void this.poll(context,session,epoch);
-  }catch(error){this.starting=undefined;if(epoch===this.epoch)this.fail(normalizeError(error).message);}
+  }catch(error){this.starting=undefined;if(epoch===this.epoch){const issue=normalizeError(error);this.fail(issue.message,issue.kind);}}
  }
  private updateVideoAspect():void{
   const {videoWidth,videoHeight}=mediaView(this.video);if(!videoWidth||!videoHeight)return;
@@ -624,7 +638,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
     continue;
    }
    if(event.state==='recording'){this.setRecording(true);continue;}if(event.state==='recording-stopped'){this.setRecording(false,event.file);continue;}
-   if(event.error){if(event.state==='operation-error'){if(event.file||['recordingCodecChanged','recordingLimit','recordingBackpressure','mediaSaveFailed','recordingEmpty'].includes(event.error.kind)){this.setRecording(false,event.file);this.showRecordingNotice(event.error.message,event.file);}this.showError(event.error);this.updateButtons();continue;}this.fail(event.error.message);return;}
+   if(event.error){if(event.state==='operation-error'){if(event.file||['recordingCodecChanged','recordingLimit','recordingBackpressure','mediaSaveFailed','recordingEmpty'].includes(event.error.kind)){this.setRecording(false,event.file);this.showRecordingNotice(event.error.message,event.file);}this.showError(event.error);this.updateButtons();continue;}this.fail(event.error.message,event.error.kind);return;}
    if(event.state==='stopped'){this.stop();return;}
    // Only a stream that never produced a picture shows the waiting overlay. A
    // camera that is panning briefly drops its stream, and covering the last
@@ -677,7 +691,7 @@ private ensureSecondary(lensId?:number,label?:string):void{
    const catchUp=this.acceleratedReplay&&events.length>=CAMERA_READ_BATCH;
    this.timer=setTimeout(()=>{void this.poll(context,session,epoch);},catchUp?0:40);
   }
-  catch(error){if(current())this.fail(normalizeError(error).message);}
+  catch(error){if(current()){const issue=normalizeError(error);this.fail(issue.message,issue.kind);}}
  }
  private async command(operation:CameraOperation,propagate=false,clearMessage=true,current=()=>true){
   if(!this.context||!this.session)return;
@@ -818,6 +832,8 @@ private ensureSecondary(lensId?:number,label?:string):void{
    if(this.nameBlock.parentElement!==this.headerTitle)this.headerTitle.replaceChildren(this.nameBlock);
   }else this.headerTitle.replaceChildren(element('span','',view==='playback'?'microSD卡':'看家助手'));
   if(view==='live'){this.careStrip.setVisible(!this.monitorPresentation);this.refreshCareStrip();}else this.careStrip.setVisible(false);
+  // 实时协议不支持的提示只属于实时画面；进入录像视图后收起遮罩，避免压在事件列表上。
+  if(this.protocolUnsupported)this.overlay.hidden=view!=='live';
   this.renderLenses();
  }
  private async openPlayback():Promise<void>{

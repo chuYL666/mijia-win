@@ -201,9 +201,13 @@ pub(crate) async fn negotiate_with_host(
         )
         .await?;
     if response["vendor"]["vendor"] != 4 {
-        return Err(err(
+        // vendor=1 是老 TUTK P2P 协议（如 chuangmi.camera.ipc019），与本项目的
+        // CS2/MTP（vendor=4）实时通道完全不同，重试也没有用。明确告知用户，
+        // 并引导到云端「看家助手」录像——那部分走云端接口，老设备同样能看。
+        return Err(AppError::new(
             "videoProtocolUnsupported",
-            "此设备协商的视频传输协议尚未接入。",
+            "这台是旧款摄像头，暂不支持实时画面，请在「看家助手」查看云端录像。",
+            false,
         ));
     }
     let raw = response["public_key"]
