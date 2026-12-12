@@ -1301,8 +1301,10 @@ export class App {
     rooms.append(button('全屋', `room-tab${this.roomId === '*' ? ' active' : ''}`, () => { this.roomId = '*'; this.render(); }));
     for (const room of orderedRooms(this.currentHome()?.rooms ?? [], this.snapshot?.order)) rooms.append(button(room.name, `room-tab${this.roomId === room.id ? ' active' : ''}`, () => { this.roomId = room.id; this.render(); }));
     if (devices.some(device => !device.roomId || !this.currentHome()?.rooms.some(room => room.id === device.roomId))) rooms.append(button('未分配', `room-tab${this.roomId === '?' ? ' active' : ''}`, () => { this.roomId = '?'; this.render(); }));
-    // 共享设备不再单开标签，直接并入「全屋」卡片网格，和自家设备混排；
-    // 区分靠每张卡片名字后的「共享」标签，不再有独立的共享设备页。
+    // 共享设备作为独立标签放在房间栏末尾，和房间标签同款样式；右侧角标是共享设备数。
+    // 点进去只看别人共享过来的设备，全屋视图仍会把它们并进网格一起显示。
+    const sharedCount=this.sharedMap().size;
+    if(sharedCount)rooms.append(button(`共享设备 ${sharedCount}`, `room-tab${this.roomId === '@shared' ? ' active' : ''}`, () => { this.roomId = '@shared'; this.render(); }));
     bindScrollStrip(rooms);main.append(rooms);
     const content = element('div', 'home-content');
     content.tabIndex=0;content.setAttribute('aria-label',this.roomId==='@scenes'?'家庭场景':'设备列表');
@@ -1333,8 +1335,8 @@ export class App {
       if(this.monitorCardActive())grid.append(this.renderMonitorCard());
       for (const device of this.filteredDevices()) grid.append(this.renderDeviceCard(device));
       content.append(grid);
-      // 共享设备已经并进上面的卡片网格；只有在目录读取失败时才提示一下。
-      if(this.roomId==='*'&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
+      // 共享设备已经并进上面的卡片网格；共享页/全屋在目录读取失败时才提示一下。
+      if((this.roomId==='*'||this.roomId==='@shared')&&!this.sharedMap().size&&this.households.error)content.append(sharedDevicesError(this.households.error,()=>void this.households.load(true)));
     }
     main.append(content);
     return main;
@@ -1612,6 +1614,14 @@ export class App {
   private filteredDevices(): Device[] {
     const preferences=this.preferences.view;
     if(!preferences)return [];
+    // 「共享设备」页只看别人共享来的设备。共享设备的 roomId 属于施主家庭，
+    // 不能拿 '@shared' 当房间 id 过滤（会全部落空），所以按全屋 '*' 投影，
+    // 再从结果里只保留共享设备本身。
+    if(this.roomId==='@shared'){
+      const sharedEntries=[...this.sharedMap().values()].map(entry=>entry.device);
+      return localDevices(sharedEntries,undefined,[],'*',preferences,false,[])
+        .filter(device=>deviceVisible(device,this.homeStatusFilter));
+    }
     // 共享设备并进同一套卡片网格，和自家设备一样显示、一样能开关。
     // 房间筛选按「全屋」才并入：别人的房间 id 对当前家庭没有意义，
     // 混进具体房间视图只会多出一堆对不上号的卡片。
@@ -1903,6 +1913,9 @@ export class App {
     }
   }
   private monitorCardActive():boolean{
+    // 共享设备页只显示别人共享来的设备卡；本家庭的监控九宫格入口卡不放进来，
+    // 否则会在共享列表里多出一张样式/来源都不同的卡片。
+    if(this.roomId==='@shared')return false;
     return !this.arrangement&&!this.drag.active&&this.monitorDevices().length>0;
   }
   private renderMonitorCard():HTMLElement{
