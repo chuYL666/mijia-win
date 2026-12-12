@@ -2005,6 +2005,9 @@ export class App {
   /** 共享设备的合成卡片：通道还没读到时只显示在线圆点，读到后就是一张标准电源卡。 */
   private sharedCardDisplay(entry:SharedDeviceEntry):HomeCardEntry|undefined{
     const {device}=entry,state=this.sharedSwitches[device.did];
+    // 共享摄像头没有整机电源开关：合成电源卡会在卡片上多出一个绿色开关，
+    // 点它既不能控制画面也容易和摄像头入口混淆。监控只保留打开入口。
+    if(monitorEligible(device))return undefined;
     if(!state)return undefined;
     const reason=device.sharedReadOnly?'对方未共享控制权限':device.online?null:'设备离线';
     return {did:device.did,kind:'power',selected:state.on,enabled:!reason,reason,visible:true,highlight:false,

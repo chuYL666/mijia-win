@@ -567,15 +567,28 @@ impl AppState {
             return Err(AppError::new("cameraOff", "摄像机休眠中", false));
         }
         let ticket = self.cameras.begin();
-        let home = self
-            .inner
-            .lock()
-            .await
-            .homes
-            .iter()
-            .find(|h| h.id == home_id)
-            .cloned()
-            .ok_or_else(AppError::stale)?;
+        let home = {
+            let inner = self.inner.lock().await;
+            inner
+                .homes
+                .iter()
+                .find(|h| h.id == home_id)
+                .cloned()
+                .or_else(|| {
+                    // 单台共享设备的施主家庭不在真实家庭列表里，只有 `shared:<uid>`
+                    // 这个虚拟 id。为视频协商补一个等价的家庭描述，否则单独打开
+                    // 会在协商成功后被这里判成「设备信息已更新」。
+                    home_id.strip_prefix("shared:").map(|owner| Home {
+                        id: home_id.clone(),
+                        name: "共享设备".into(),
+                        owner_id: owner.to_owned(),
+                        rooms: Vec::new(),
+                        shared: true,
+                        room_devices: std::collections::HashMap::new(),
+                    })
+                })
+                .ok_or_else(AppError::stale)?
+        };
         let mut config = self
             .handle(
                 &cloud,
@@ -608,10 +621,11 @@ impl AppState {
     ) -> Result<Vec<crate::camera::Event>> {
         let inner = self.inner.lock().await;
         inner.check(&home_id, generation)?;
+        // 共享摄像头不在当前家庭的 devices 里，find_device 才会落到账号级共享设备；
+        // 否则单独打开时视频已经连上，读帧却报「设备信息已更新」。
         if !inner
-            .devices
-            .iter()
-            .any(|d| d.did == did && crate::camera::category_supported(d))
+            .find_device(&did)
+            .is_some_and(|d| crate::camera::category_supported(&d))
         {
             return Err(AppError::stale());
         }

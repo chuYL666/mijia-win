@@ -79,6 +79,11 @@ pub async fn load(cloud: Arc<Cloud>) -> Result<Vec<Household>> {
                 None => groups.push((home.id.clone(), home, vec![device])),
             }
         }
+        // 单台共享的设备来自账号级设备页，parse_device 只拿到原始 icon；
+        // 和家里设备卡一样补拉模型对应的产品图，避免退化成通用示意图。
+        for (_, _, devices) in &mut groups {
+            cloud.attach_artwork(devices).await?;
+        }
         result.extend(groups.into_iter().map(|(_, home, devices)| Household {
             home,
             devices,
